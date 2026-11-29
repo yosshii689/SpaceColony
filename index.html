@@ -110,14 +110,14 @@
 <pre id="shiphud"></pre>
 <div id="toast"></div>
 <div id="tpMenu">どこへ移動しますか？
-  <div class="opts"><button id="tpHome"><span class="key">1</span>ホーム</button><button id="tpHotel"><span class="key">2</span>ホテル</button></div>
-  <div class="note">1 / 2 キーで選ぶ　（H でやめる）</div>
+  <div class="opts"><button id="tpHome"><span class="key">1</span>ホーム</button><button id="tpHotel"><span class="key">2</span>ホテル</button><button id="tpShip"><span class="key">3</span>宇宙船</button></div>
+  <div class="note">数字キーで選ぶ　（H でやめる）</div>
 </div>
 <div id="markDock" class="mark"></div>
 <div id="markRare" class="mark"></div>
 <div id="fade"></div>
 <canvas id="map"></canvas>
-<div id="help"><span class="dev-only">［開発者モード］ WASD 移動 ／ W二回押し 高速 ／ Space ジャンプ・上昇 ／ Space二回押し 飛行⇔徒歩 ／ Shift 下降・潜る ／ T 時刻早送り ／ V 画質 ／ R 解像度 ／ C 車を呼ぶ ／ E 乗る・降りる・使う ／ Q 時間を飛ばす ／ H ホーム・ホテルへ ／ M 地図 ／ P 文字を消す ／ K 画像を保存 ／ N 消音 ／ 1〜7 見どころへ移動 ／ 8 最寄り駅 9 次の駅 0 前の駅 ／ Esc 一時停止・上書き保存</span><span class="nrm-only">WASD 移動 ／ W二回押し 走る ／ Space ジャンプ ／ Shift 潜る ／ T 時刻早送り ／ V 画質 ／ R 解像度 ／ C 車を呼ぶ ／ E 乗る・降りる・使う ／ Q 時間を飛ばす（モノレール・ベッド） ／ H ホーム・ホテルへ（買った後・泊まった後） ／ M 地図 ／ P 文字を消す ／ K 画像を保存 ／ N 消音 ／ Esc 一時停止・上書き保存</span></div>
+<div id="help"><span class="dev-only">［開発者モード］ WASD 移動 ／ W二回押し 高速 ／ Space ジャンプ・上昇 ／ Space二回押し 飛行⇔徒歩 ／ Shift 下降・潜る ／ T 時刻早送り ／ V 画質 ／ R 解像度 ／ C 車を呼ぶ ／ E 乗る・降りる・使う ／ Q 時間を飛ばす ／ H ホーム・ホテル・宇宙船へ ／ M 地図 ／ P 文字を消す ／ K 画像を保存 ／ N 消音 ／ 1〜7 見どころへ移動 ／ 8 最寄り駅 9 次の駅 0 前の駅 ／ Esc 一時停止・上書き保存</span><span class="nrm-only">WASD 移動 ／ W二回押し 走る ／ Space ジャンプ ／ Shift 潜る ／ T 時刻早送り ／ V 画質 ／ R 解像度 ／ C 車を呼ぶ ／ E 乗る・降りる・使う ／ Q 時間を飛ばす（モノレール・ベッド） ／ H ホーム・ホテル・宇宙船へ（買った後・泊まった後） ／ M 地図 ／ P 文字を消す ／ K 画像を保存 ／ N 消音 ／ Esc 一時停止・上書き保存</span></div>
 <div id="title"><div class="box">
   <div id="tmain">
     <h1>スペースコロニー散策</h1>
@@ -165,6 +165,12 @@
     <button id="saveBtn" class="pbtn">上書き保存（今いる場所・時刻も）</button>
     <button id="toTitle" class="pbtn">タイトルにもどる（プレイヤーの交代）</button>
     <p id="saveNote" style="font-size:13px;margin:6px 0 0"></p>
+    <div class="dev-only" id="moneyBar" style="margin-top:10px">
+      <label for="moneyIn" style="font-size:15px">［開発者］所持金</label>
+      <input id="moneyIn" type="text" inputmode="numeric" autocomplete="off" style="width:180px;margin:0 6px;padding:6px 10px;font:inherit;font-size:15px;color:#fff;background:rgba(255,255,255,0.1);border:1px solid #5a7090;border-radius:8px;text-align:right">Cr
+      <button id="moneySet" class="pbtn">決定</button>
+      <p id="moneyNote" style="font-size:13px;margin:4px 0 0;color:#b9c6d4">数字を打って Enter か「決定」（カンマ・「万」「億」も使えます）</p>
+    </div>
   </div>
   <table>
     <tr><td>W A S D</td><td>移動</td></tr>
@@ -183,6 +189,7 @@
     <tr><td>Q</td><td>時間を飛ばす: モノレールでは次の駅まで（M の地図で駅を選ぶとその駅まで）／ ベッドでは夜のはじまり 18:00 まで（E なら朝 7:00 まで）</td></tr>
     <tr class="nrm-only"><td>宇宙港へ</td><td>陸地の宇宙港側にあるエレベーター駅（地図の水色の四角）で E。上は無重力なので、漂って採掘船まで行けます</td></tr>
     <tr><td>採掘船</td><td>宇宙港のドック<span class="dev-only">（6 キー）</span>で E。マウスで向き、W S 前後、A D 左右、Space Shift 上下。隕石に機首を向けて左クリック長押しで採掘。戻って E で着艦すると鉱石が売れる</td></tr>
+    <tr><td>惑星に降りる</td><td>ワープした先の宙域で、宇宙船の格納庫から採掘艇で出撃（No Man's Sky と同じ操作）。マウス 機首 ／ W 加速 ／ S 減速 ／ A D ロール ／ Shift ブースト ／ Space パルスエンジン（宇宙で）。地面の近くで E 着陸、もう一度 E で降りる。歩くときは Space 長押しでジェットパック、E 船に乗る、C 船を呼ぶ、W 長押しで離陸</td></tr>
     <tr class="dev-only"><td>H</td><td>ホーム・ホテルへ移動（両方行けるときは 1 / 2 で選ぶ）。お金が貯まると豪邸を建てられる</td></tr>
     <tr class="nrm-only"><td>H</td><td>豪邸を買った後はホーム、ホテルに一度泊まった後はホテルへ移動（両方行けるときは 1 / 2 で選ぶ）。売地は地図の黄色い家、ホテルは金色の塔</td></tr>
     <tr class="dev-only"><td>8 ／ 9 ／ 0</td><td>モノレールの駅のホームへ移動（8 一番近い駅 ／ 9 次の駅 ／ 0 前の駅）</td></tr>
@@ -277,6 +284,13 @@
 <script src="js/tv.js"></script>
 <script src="js/mansion.js"></script>
 <script src="js/hotel.js"></script>
+<script src="js/ship_build.js"></script>
+<script src="js/ship_space.js"></script>
+<script src="js/planet_math.js"></script>
+<script src="js/planet.js"></script>
+<script src="js/planet_props.js"></script>
+<script src="js/planet_fly.js"></script>
+<script src="js/starship.js"></script>
 <script src="js/sound.js"></script>
 <script src="js/map.js"></script>
 <script src="js/app.js"></script>

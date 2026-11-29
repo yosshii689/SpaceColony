@@ -285,6 +285,8 @@
     const old = s.pos;
     s.pos = V.add(old, V.mul(s.vel, dt));
     constrain(s, old);
+    // ドックに停泊している宇宙船アクアリス号にはめり込まない（js/starship.js）
+    if (s.inDock && COL.shipPushOut && COL.shipPushOut(s.pos, SHIP_R)) s.vel = V.mul(s.vel, 0.5);
     // 隕石にはめり込まない
     if (!s.inDock) for (let k = 0; k < field.length; k++) {
       const a = field[k], d = V.sub(s.pos, a.pos), dist = V.len(d), lim = a.rad * (a.left > 0 ? 1.05 : 0.7) + SHIP_R;

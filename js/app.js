@@ -54,6 +54,7 @@ function appMain() {
   COL.buildSpace(scene);
   COL.buildMansion(scene);
   COL.buildHotel(scene);
+  COL.buildStarship(scene);              // 宇宙船アクアリス号（js/starship.js）
 
   // ---- 画質の設定（タイトル画面で選ぶ。localStorage に覚える） ----
   let qAuto = true;
@@ -113,11 +114,13 @@ function appMain() {
       player.fly = COL.devMode ? s.pos.fly : COL.inHubZone(player.pos);
       COL.stepPlayer(player, {}, 0);
     }
+    COL.syncShip(player);                 // 宇宙船に乗ったまま保存していたら、船の中から
   }
   // 今いる場所を覚える（乗り物・採掘船に乗っている間は、乗る前の場所のまま）
   function recordPos() {
     if (!COL.saveId) return;
     COL.save.clock = COL.clock;
+    if (COL.aboard) { COL.shipRecord(); return; }
     if (COL.pilot || COL.ride || COL.driving || COL.onTrain || COL.isFading()) return;
     COL.save.pos = { p: player.pos.slice(), f: player.fwd.slice(), pitch: player.pitch, fly: !!player.fly };
   }
@@ -182,6 +185,25 @@ function appMain() {
   if (q.get('pilot') === '1') COL.debugPilot(player, { pos: q.get('sz') !== null ? [num('sx', 0), num('sy', 0), num('sz', -2000)] : null, yaw: num('syaw', 0) * rad, pitch: num('spitch', 0) * rad, rare: q.get('rare') === '1', cargo: num('cargo', 0) });
   if (q.get('home') === '1') COL.goHome(player);
   if (q.get('hotel') === '1') COL.goHotel(player);              // 確認用: ホテルの部屋から始める
+  // 確認用: 宇宙船の中から始める ?ship=1&deck=0（ガラスの球のビーチ）|1|2&sfly=1&region=0〜5&warp=1&jelly=1&sdx=&sdz=&syaw2=度&sy=&helm=1&craft=1
+  // 惑星（js/planet.js）: &planet=番号&palt=地面からの高さ&plat=緯度&plon=経度&pyaw=向き&ppitch=機首の上下&pspeed=速さ&landed=1&foot=1&fyaw=&fpitch=
+  //  &pgen=sync で地形をその場で全部作る（画面写真を撮るとき）
+  if (q.get('pgen') === 'sync' && COL.PLANET) COL.PLANET.setSync(true);
+  if (q.get('ship') === '1') COL.debugShip(player, { fly: q.get('sfly') === '1', deck: num('deck', 0), region: num('region', 0), warp: q.get('warp') === '1', jelly: q.get('jelly') === '1',
+    dx: num('sdx', 0), dz: num('sdz', 0), yaw: q.get('syaw2') !== null ? num('syaw2', 0) * rad : undefined, pitch: num('spitch2', 0) * rad,
+    y: q.get('sy') !== null ? num('sy', 0) : undefined, helm: q.get('helm') === '1', craft: q.get('craft') === '1' || q.get('planet') !== null,
+    planet: q.get('planet') !== null ? num('planet', 0) : undefined, palt: q.get('palt') !== null ? num('palt', 0) : undefined, plat: num('plat', 0), plon: num('plon', 0),
+    pyaw: num('pyaw', 0), ppitch: num('ppitch', 0), psun: q.get('psun') !== null ? num('psun', 30) : undefined, pspeed: q.get('pspeed') !== null ? num('pspeed', 0) : undefined, landed: q.get('landed') === '1', foot: q.get('foot') === '1',
+    fyaw: q.get('fyaw') !== null ? num('fyaw', 0) : undefined, fpitch: q.get('fpitch') !== null ? num('fpitch', 0) : undefined });
+  // &simt=秒: 命令のあと、その秒数ぶん宇宙船の動きを一気に進める（&simt2=秒: 暗転の後にさらに進める）
+  if (q.get('hcam')) COL.shipCamOffset = q.get('hcam').split(',').map(Number);
+  if (q.get('shipcmd')) setTimeout(function () {
+    COL.debugShipCmd(q.get('shipcmd'));
+    const run = function (sec) { for (let k = 0; k < sec / 0.05; k++) COL.shipStep(player, { f: num('sinf', 0), s: num('sins', 0), ud: num('sinud', 0), yaw: 0, pitch: num('sinp', 0), down: q.get('sinb') === '1', up: q.get('sinj') === '1' }, 0.05, false, false); };   // &sinf=1: 前へ進み続ける（&sinb=1 ブースト &sinp=機首を上げる量 &sinj=1 Space）
+    run(num('simt', 0));
+    if (COL.debugShipPos) console.log('SHIPPOS ' + JSON.stringify(COL.debugShipPos()));
+    if (q.get('simt2')) setTimeout(function () { run(num('simt2', 0)); }, 2500);
+  }, 1500);
   if (q.get('whale') === '1') COL.debugWhale(player, num('wt', 0), num('wd', 40), num('wh', 3), num('ws', 0) * rad);
 
   // ---- 入力 ----
@@ -193,23 +215,35 @@ function appMain() {
     const t = [];
     if (COL.devMode || COL.save.owned) t.push('home');
     if (COL.devMode || COL.save.hotelVisited) t.push('hotel');
+    if (COL.devMode || COL.save.shipOwned) t.push('ship');
     return t;
   };
-  function openTp() { tpOpen = true; $('tpMenu').style.display = 'block'; }
+  function openTp() {
+    const t = tpTargets();
+    $('tpHome').style.display = t.indexOf('home') >= 0 ? '' : 'none';
+    $('tpHotel').style.display = t.indexOf('hotel') >= 0 ? '' : 'none';
+    $('tpShip').style.display = t.indexOf('ship') >= 0 ? '' : 'none';
+    tpOpen = true; $('tpMenu').style.display = 'block';
+  }
   function closeTp() { tpOpen = false; $('tpMenu').style.display = 'none'; }
   function teleportTo(k) {
     closeTp();
+    if (tpTargets().indexOf(k) < 0) return;
+    if (k === 'ship') { if (!COL.aboard) { COL.ride = null; COL.driving = false; COL.onTrain = null; } COL.goShip(player); return; }
+    if (!COL.shipLeaveForTeleport(player)) return;        // 宇宙船の中なら、降りてから
     COL.ride = null; COL.driving = false; COL.onTrain = null;
     if (k === 'home') COL.goHome(player); else COL.hotelTeleport(player);
   }
   $('tpHome').addEventListener('click', function (e) { e.stopPropagation(); teleportTo('home'); renderer.domElement.requestPointerLock(); });
   $('tpHotel').addEventListener('click', function (e) { e.stopPropagation(); teleportTo('hotel'); renderer.domElement.requestPointerLock(); });
+  $('tpShip').addEventListener('click', function (e) { e.stopPropagation(); teleportTo('ship'); renderer.domElement.requestPointerLock(); });
   // 二回押し: W を素早く2回 → 2回目を押している間ずっと高速。Space を素早く2回 → 飛行と徒歩の切り替え
   const DOUBLE_TAP = 0.3;
   let lastW = -9, lastSpace = -9, sprint = false;
   const locked = function () { return document.pointerLockElement === renderer.domElement; };
   window.addEventListener('keydown', function (e) {
     if (BOOT.titleOn || (e.target && e.target.tagName === 'INPUT')) return;      // タイトル画面で名前を打っている間など
+    if (COL.shipKey(e)) { e.preventDefault(); return; }                         // 宇宙船の星図を開いている間
     if (e.code === 'Space' || e.code.indexOf('Arrow') === 0) e.preventDefault();
     if (e.repeat) return;
     keys[e.code] = true;
@@ -217,6 +251,7 @@ function appMain() {
     if (tpOpen) {
       if (e.code === 'Digit1' || e.code === 'Numpad1') teleportTo('home');
       else if (e.code === 'Digit2' || e.code === 'Numpad2') teleportTo('hotel');
+      else if (e.code === 'Digit3' || e.code === 'Numpad3') teleportTo('ship');
       else if (e.code === 'KeyH' || e.code === 'Escape') closeTp();
       return;
     }
@@ -226,29 +261,31 @@ function appMain() {
       lastW = t;
     }
     if (e.code === 'Space') {
-      if (t - lastSpace < DOUBLE_TAP && !COL.pilot && COL.devMode) { player.fly = !player.fly; lastSpace = -9; }
+      // 採掘艇（パルスエンジン）と惑星の上（ジャンプ・ジェットパック）では、二回押しを別の働きにしない
+      if (t - lastSpace < DOUBLE_TAP && !COL.pilot && COL.devMode && !(COL.shipWantsSpace && COL.shipWantsSpace())) { if (COL.aboard) COL.shipToggleFly(); else player.fly = !player.fly; lastSpace = -9; }
       else { jumpQueued = true; lastSpace = t; }
     }
-    if (e.code === 'KeyF' && !COL.pilot && COL.devMode) { player.fly = !player.fly; }
+    if (e.code === 'KeyF' && !COL.pilot && COL.devMode) { if (COL.aboard) COL.shipToggleFly(); else player.fly = !player.fly; }
     if (e.code === 'KeyV') { qAuto = false; COL.cycleQuality(); try { localStorage.setItem('colQualityMode', String(COL.getQuality())); } catch (err) {} }
     if (e.code === 'KeyR') { resMode = (resMode + 1) % RES_MODES.length; applyRes(RES_MODES[resMode] || 1); resCeil = 1; }
     // 数字キーで見どころへ移動
     if (e.code === 'KeyE') usePressed = true;
-    if (e.code === 'KeyC' && !COL.pilot) callPressed = true;
+    if (e.code === 'KeyC' && !COL.pilot) callPressed = true;                // 車を呼ぶ（惑星の上では、自分の船を呼ぶ）
     if (e.code === 'KeyQ') skipPressed = true;                // 時間を飛ばす（モノレール・ベッド）
-    if (COL.pilot && /^Digit\d$/.test(e.code)) return;       // 操縦中は場所の移動をしない
+    if ((COL.pilot || COL.aboard) && /^Digit\d$/.test(e.code)) return;       // 操縦中・宇宙船の中は場所の移動をしない
     // H: ホーム（豪邸を買ってから）かホテル（一度泊まってから）へ移動。両方行けるときは選ぶ画面を出す
     if (e.code === 'KeyH' && !COL.pilot && !COL.isFading()) {
       const t2 = tpTargets();
-      if (t2.length === 2) openTp();
+      if (t2.length >= 2) openTp();
       else if (t2.length === 1) teleportTo(t2[0]);
-      else COL.toast('H キーで移動できるのは、豪邸を買うか、ホテルに一度泊まってからです\n売地は M の地図の黄色い家、ホテルは金色の塔のところです', 5);
+      else COL.toast('H キーで移動できるのは、豪邸を買うか、ホテルに一度泊まるか、宇宙船を買ってからです\n売地は M の地図の黄色い家、ホテルは金色の塔、宇宙船は宇宙港ドックです', 5);
     }
     COL.initSound();
     if (e.code === 'KeyN') COL.toggleMute();
     // 撮影: P で画面の文字を消す／戻す、K で今の画面を画像として保存
     if (e.code === 'KeyP') { uiHidden = !uiHidden; document.body.classList.toggle('photo', uiHidden); }
     if (e.code === 'KeyK') shotQueued = true;
+    if (e.code === 'KeyM' && COL.shipInRegion()) { COL.toast('地図はコロニーのそばでだけ見られます', 3); return; }
     if (e.code === 'KeyM' || (e.code === 'Escape' && COL.mapOpen())) {
       if (COL.toggleMap()) document.exitPointerLock(); else renderer.domElement.requestPointerLock();
     }
@@ -283,6 +320,25 @@ function appMain() {
   $('start').style.display = 'none';
   // 一時停止の画面から: 上書き保存 ／ タイトルへ（別のプレイヤーに替わるとき）
   $('saveBtn').addEventListener('click', function (e) { e.stopPropagation(); manualSave(); });
+  // 開発者モード: 一時停止の画面で所持金を自由に決める（「1,000万」「1.5億」「30000000」などと打てる）
+  function parseCr(t) {
+    t = String(t).replace(/[,，\s]|Cr/gi, '').replace(/[０-９．]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); });
+    const m = /^(\d+(?:\.\d+)?)(億|万)?$/.exec(t);
+    if (!m) return null;
+    return Math.round(parseFloat(m[1]) * (m[2] === '億' ? 1e8 : m[2] === '万' ? 1e4 : 1));
+  }
+  function setMoney() {
+    if (!COL.devMode) return;
+    const v = parseCr($('moneyIn').value);
+    if (v === null || v > 1e15) { $('moneyNote').textContent = '数字を読み取れませんでした（例: 30000000 ／ 3,000万 ／ 1.5億）'; return; }
+    COL.save.money = v;
+    COL.storeSave();
+    $('moneyIn').value = String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    $('moneyNote').textContent = '所持金を ' + COL.fmtCr(v) + ' にしました';
+  }
+  ['moneyIn', 'moneyBar'].forEach(function (id) { $(id).addEventListener('click', function (e) { e.stopPropagation(); }); });
+  $('moneySet').addEventListener('click', function (e) { e.stopPropagation(); setMoney(); });
+  $('moneyIn').addEventListener('keydown', function (e) { e.stopPropagation(); if (e.key === 'Enter') setMoney(); });
   $('toTitle').addEventListener('click', function (e) {
     e.stopPropagation();
     if (COL.saveId && !confirm('タイトルにもどります。\n上書き保存していない「今いる場所と時刻」は元に戻ります（お金・家・明かりは保存済みです）。')) return;
@@ -291,8 +347,12 @@ function appMain() {
   $('start').addEventListener('click', function () { COL.initSound(); renderer.domElement.requestPointerLock(); });
   renderer.domElement.addEventListener('click', function () { if (!locked()) renderer.domElement.requestPointerLock(); });
   document.addEventListener('pointerlockchange', function () {
-    $('start').style.display = (locked() || COL.mapOpen() || $('title').style.display !== 'none') ? 'none' : '';
-    if ($('start').style.display === '') showSaved();
+    $('start').style.display = (locked() || COL.mapOpen() || COL.shipMenuOpen() || $('title').style.display !== 'none') ? 'none' : '';
+    if ($('start').style.display === '') {
+      showSaved();
+      $('moneyIn').value = String(Math.round(COL.save.money)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+      $('moneyNote').textContent = '数字を打って Enter か「決定」（カンマ・「万」「億」も使えます）';
+    }
   });
   setMode(q.get('mode') !== 'normal');
   if (q.get('auto') === '1') { $('start').style.display = 'none'; $('title').style.display = 'none'; BOOT.titleOn = false; }
@@ -345,8 +405,10 @@ function appMain() {
       f: (k.KeyW || k.ArrowUp ? 1 : 0) - (k.KeyS || k.ArrowDown ? 1 : 0),
       s: (k.KeyD || k.ArrowRight ? 1 : 0) - (k.KeyA || k.ArrowLeft ? 1 : 0),
       ud: (k.Space ? 1 : 0) - (k.ShiftLeft || k.ShiftRight ? 1 : 0),      // 飛行中: Space 上昇 / Shift 下降
+      up: !!k.Space, down: !!(k.ShiftLeft || k.ShiftRight),               // 採掘艇: Shift ブースト / 惑星の上: Space 長押しでジェットパック
       run: sprint,
       jump: jumpQueued,
+      pulseKey: jumpQueued,                                              // 採掘艇: Space を押した瞬間（パルスエンジン・離陸）
       yaw: mouseX * SENS,
       pitch: -mouseY * SENS,
     };
@@ -365,6 +427,13 @@ function appMain() {
     const c = COL.toCyl(player.pos), st = COL.stripAt(c.theta);
     const deg = ((c.theta - COL.THETA0) * 180 / Math.PI % 360 + 360) % 360;
     const sp = V.len(player.vel) * 3.6;
+    if (COL.aboard) {
+      hud.textContent = (COL.saveId ? 'プレイヤー ' + COL.save.name + '\n' : '') + '所持金 ' + COL.fmtCr(COL.save.money) + '\n' + COL.shipHudText() + '\n' +
+        '時刻　 ' + ('0' + Math.floor(COL.clock)).slice(-2) + ':' + ('0' + Math.floor(COL.clock % 1 * 60)).slice(-2) + '（T 早送り）\n' +
+        '描画　 ' + COL.qualityName() + (qAuto ? '（自動）' : '') + '（V）　解像度 ' + (resMode === 0 ? '自動 ' : '') + Math.round(resScale * 100) + '%（R）\n' +
+        'モード ' + COL.shipModeName() + (sprint ? '（高速）' : '') + '　' + fps.toFixed(0) + ' fps';
+      return;
+    }
     hud.textContent =
       (COL.saveId ? 'プレイヤー ' + COL.save.name + '\n' : '') +
       '所持金 ' + COL.fmtCr(COL.save.money) + (COL.save.owned ? '　（' + COL.save.day + ' 日目）' : '') + '\n' +
@@ -382,6 +451,7 @@ function appMain() {
 
   const _look = new THREE.Vector3();
   function updateCamera() {
+    if (COL.aboard) { COL.shipCamera(camera); return; }
     if (COL.pilot) { COL.pilotCamera(camera); return; }
     const e = COL.eyePos(player), d = COL.lookDir(player);
     camera.position.set(e[0], e[1], e[2]);
@@ -429,7 +499,10 @@ function appMain() {
     const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
     last = now;
     const inp = readInput();
-    if (COL.pilot) COL.pilotStep(player, inp, dt);
+    const aboard = !!COL.aboard;
+    let shipText = '';
+    if (aboard) shipText = COL.shipStep(player, inp, dt, usePressed, skipPressed, callPressed).text;
+    else if (COL.pilot) COL.pilotStep(player, inp, dt);
     else if (COL.ride) COL.rideStep(player, inp, dt);
     else if (COL.driving) COL.driveStep(player, inp, dt);
     else if (COL.onTrain) COL.trainStep(player, inp, dt);
@@ -441,33 +514,44 @@ function appMain() {
       COL.stepPlayer(player, inp, dt);
       if (zin && !COL.inHubZone(player.pos)) { player.pos = old; player.vel = [0, 0, 0]; }
     }
+    if (!aboard && !COL.pilot && player.pos[2] < 0) COL.shipPushOut(player.pos, 1.2);    // ドックに停泊している宇宙船にめり込まない
     // E キーは、車 → モノレール → エレベーターの順で、当てはまる物に使う
-    const vh = COL.updateVehicles(dt, player, usePressed, callPressed, player.pos, skipPressed);
+    //  宇宙船に乗っている間は、コロニーの物に E を使わない（ワープした先では、コロニーの動きも止める）
+    const away = COL.shipInRegion();
+    const none = { text: '', used: false };
+    const vh = away ? none : COL.updateVehicles(dt, player, usePressed && !aboard, callPressed && !aboard, player.pos, skipPressed && !aboard);
     const busy = COL.driving || COL.onTrain;
-    const pt = COL.updatePort(dt, player, usePressed && !vh.used && !busy);
-    // 続いて採掘船、豪邸（看板・スイッチ・ベッド）
-    const sp = COL.updateSpace(dt, player, usePressed && !vh.used && !busy && !pt, camera);
-    const free = !vh.used && !busy && !pt && !sp.used && !sp.text;
-    const ht = COL.updateHotel(dt, player, usePressed && free, skipPressed && free);
-    const mn = COL.updateMansion(dt, player, usePressed && free && !ht.used, skipPressed && free && !ht.used);
+    const pt = away ? '' : COL.updatePort(dt, player, usePressed && !aboard && !vh.used && !busy);
+    // 続いて採掘船、宇宙船（買う・乗る）、豪邸（看板・スイッチ・ベッド）
+    const sp = aboard ? none : COL.updateSpace(dt, player, usePressed && !vh.used && !busy && !pt, camera);
+    const ss = aboard ? none : COL.updateStarshipOutside(dt, player, usePressed && !vh.used && !busy && !pt && !sp.used && !sp.text, camera);
+    const free = !aboard && !vh.used && !busy && !pt && !sp.used && !sp.text && !ss.used && !ss.text;
+    const ht = aboard ? none : COL.updateHotel(dt, player, usePressed && free, skipPressed && free);
+    const mn = aboard ? none : COL.updateMansion(dt, player, usePressed && free && !ht.used, skipPressed && free && !ht.used);
     COL.updateToast(dt);
-    $('prompt').textContent = vh.text || (busy ? '' : pt) || sp.text || ht.text || mn.text || '';
+    $('prompt').textContent = aboard ? shipText : (vh.text || (busy ? '' : pt) || sp.text || ss.text || ht.text || mn.text || '');
     usePressed = callPressed = skipPressed = false;
     const eye = COL.toCyl(COL.eyePos(player)), wat = COL.waterAt(eye.theta, eye.z);
     COL.underwater = !!wat && eye.h < wat.level;
     COL.underwaterSea = COL.underwater && wat.kind === '海';
+    if (aboard) COL.underwater = COL.underwaterSea = COL.shipUnderwater();
     const clock0 = COL.clock;
-    COL.updateEnv(dt, keys.KeyT ? 90 : 1);                // T を押している間は時刻を早送り
+    COL.updateEnv(dt, keys.KeyT ? (aboard ? COL.shipTimeScale() : 90) : 1);   // T を押している間は時刻を早送り（宇宙船の中はずっと速い）
     if (COL.clock < clock0) { COL.save.day++; COL.storeSave(); }     // 0時をまたいだら日付を進める
     updateCamera();
-    COL.updateTV(player, camera);                       // テレビの音と、重ねて映す動画の位置（js/tv.js）
-    COL.updateLife(dt, player);
-    COL.updateWhales(dt, player, camera, renderer);
+    if (!away) {
+      COL.updateTV(player, camera);                     // テレビの音と、重ねて映す動画の位置（js/tv.js）
+      COL.updateLife(dt, player);
+      COL.updateWhales(dt, player, camera, renderer);
+    }
     COL.updateSound(dt, player);
-    COL.updateCity(dt, scene, camera);
-    // 最高画質は、画面全体の仕上げ（js/post.js）を通して描く
-    if (COL.postOn && COL.renderPost) COL.renderPost(renderer, scene, camera);
-    else { renderer.info.autoReset = true; renderer.render(scene, camera); }
+    if (!away) COL.updateCity(dt, scene, camera);
+    COL.shipPreRender(camera, dt);
+    const rs = COL.shipRenderScene(scene);              // ワープした先では、その宙域の場面を描く
+    // 惑星のある宙域は、遠い順に距離を区切って描く（js/planet.js）。最高画質は、画面全体の仕上げ（js/post.js）を通して描く
+    if (COL.planetRender && COL.planetRender(renderer, rs, camera)) { /* 描いた */ }
+    else if (COL.postOn && COL.renderPost) COL.renderPost(renderer, rs, camera);
+    else { renderer.info.autoReset = true; renderer.render(rs, camera); }
     if (shotQueued) {                                     // 描いた直後でないと画像を取り出せない
       shotQueued = false;
       renderer.domElement.toBlob(function (blob) {

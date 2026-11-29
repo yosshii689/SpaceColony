@@ -390,7 +390,8 @@
       vec4 mvPosition = viewMatrix * wp;
       gl_Position = projectionMatrix * mvPosition;` + COL.GL.VS_TAIL + `
     }`;
-  const fishFS = COL.GL.FS_HEAD + COL.GL.COMMON + COL.GL.NOISE2 + COL.GL.CAUSTIC + `
+  // 本体（宇宙船の海でも、光の当たり方だけ差し替えて使う: js/starship.js）
+  const fishBody = `
     uniform vec3 eye;               // 目の位置 (z, 高さ, 半径)
     varying vec3 vWorld, vN, vObj, vInfo, vTint;
     varying vec2 vUv;
@@ -520,6 +521,8 @@
       gl_FragColor = vec4(c, 1.0);
       #include <fog_fragment>
     }`;
+  const fishFS = COL.GL.FS_HEAD + COL.GL.COMMON + COL.GL.NOISE2 + COL.GL.CAUSTIC + fishBody;
+  COL.fishParts = { FISH: FISH, SHAPE: SHAPE, geo: fishGeo, fishZ: fishZ, VS: fishVS, BODY: fishBody };
 
   const schools = [];
   function buildFish(scene) {

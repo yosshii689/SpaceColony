@@ -88,5 +88,40 @@ ok('夜中の 3時に眠って朝 7時 → 同じ日', COL.clock === 7 && COL.sa
 COL.clock = 23.9; COL.setClock(23.9 + 0.5);
 ok('モノレールで 0時をまたぐ → 翌日', Math.abs(COL.clock - 0.4) < 1e-9 && COL.save.day === 4);
 
+// ---- 宇宙船アクアリス号 ----
+ok('宇宙船 3,000万・ワープドライブ 1,000万・光るクラゲ 1億', E.SHIP_PRICE === 30000000 && E.WARP_PRICE === 10000000 && E.JELLY_PRICE === 100000000);
+ok('宙域はコロニー周辺と、ワープ先 5 か所', E.REGIONS.length === 6 && E.REGIONS[0].id === 'colony' && E.REGIONS[0].fuel === 0);
+ok('宙域ごとの鉱石の割合の合計は 1', E.REGIONS.slice(1).every((R) => Math.abs(R.ores.reduce((s, o) => s + o.w, 0) - 1) < 1e-9));
+ok('敵がいるのはレア度の高い宙域（3〜5）だけ', E.REGIONS.every((R, k) => (k >= 3) === (R.enemies > 0)));
+ok('遠い宙域ほど燃料代が高く、採れる物も高い', E.REGIONS.slice(2).every((R, k) => R.fuel > E.REGIONS[k + 1].fuel && R.ores[0].value > E.REGIONS[k + 1].ores[0].value && R.rare.value > E.REGIONS[k + 1].rare.value));
+ok('採掘物の id は重ならない', Object.keys(E.ITEMS).length === E.REGIONS.slice(1).reduce((s, R) => s + R.ores.length + 1, 0));
+{
+  const R = E.REGIONS[3], rr2 = COL.rng(99), n2 = [0, 0];
+  for (let k = 0; k < 100000; k++) n2[COL.pickRegionOre(R, rr2())]++;
+  ok('宙域の鉱石の出る割合', Math.abs(n2[0] / 1e5 - R.ores[0].w) < 0.01, n2.join(' '));
+  const craft = { heavy: 6, nIron: 4, pulsarGem: 1 };
+  ok('採掘艇の積み荷の売値と数（レアは数えない）', COL.holdValue(craft) === 6 * 800000 + 4 * 1100000 + 10000000 && COL.holdCount(craft) === 10);
+  const hold = { ice: 25 };
+  const lost = COL.holdMove(craft, hold);
+  ok('母船の貨物室は 30 個まで。入らない分は捨てる（レアは別）', lost === 5 && COL.holdCount(hold) === 30 && hold.pulsarGem === 1, JSON.stringify(hold));
+}
+{
+  const mem = {};
+  globalThis.localStorage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
+  const s = COL.newSave('せんちょう', false);
+  ok('新しいセーブデータは宇宙船を持っていない', !s.shipOwned && !s.warpOwned && !s.jelly && s.shipAt === null && Object.keys(s.shipHold).length === 0);
+  s.shipOwned = true; s.warpOwned = true; s.shipHold = { relic: 3, bogus: 9 };
+  s.shipAt = { region: 4, docked: true, w: [1, 32, 2], yaw: 1, pitch: 0, P: [0, 0, 0], q: [0, 0, 0, 1], seed: 5 };
+  COL.storeSave();
+  const back = COL.useSave(s.id);
+  ok('宇宙船・貨物室・乗ったままの場所を保存して読み戻す', back.shipOwned && back.warpOwned && back.shipHold.relic === 3 && !('bogus' in back.shipHold) &&
+     back.shipAt.region === 4 && back.shipAt.docked === false && back.shipAt.w[1] === 32);
+  const raw = JSON.parse(mem.colSaves1);
+  raw.slots[raw.slots.length - 1].shipOwned = false; raw.slots[raw.slots.length - 1].warpOwned = true;
+  mem.colSaves1 = JSON.stringify(raw);
+  const b2 = COL.useSave(s.id);
+  ok('船を持っていなければ、ワープドライブも船の場所も無いことにする', !b2.warpOwned && b2.shipAt === null);
+}
+
 console.log(fail ? '\n失敗 ' + fail + ' 件' : '\nすべて成功');
 process.exit(fail ? 1 : 0);

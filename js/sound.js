@@ -85,6 +85,36 @@
     o.connect(f); f.connect(g); g.connect(master);
     o.start(t0); vib.start(t0); o.stop(t0 + len + 0.1); vib.stop(t0 + len + 0.1);
   }
+  // 短い効果音: laser（機関砲）, elaser（敵の弾。距離 d で小さく）, hit（命中）, hurt（被弾）, boom（爆発）, warp（ワープ・購入）, coin（売れた）
+  COL.sfx = function (kind, d) {
+    if (!ctx || muted || ctx.state !== 'running') return;
+    const t0 = ctx.currentTime, g = ctx.createGain();
+    g.connect(master);
+    const tone1 = function (type, f0, f1, len, vol) {
+      const o = ctx.createOscillator();
+      o.type = type; o.frequency.setValueAtTime(f0, t0); o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t0 + len);
+      g.gain.setValueAtTime(vol, t0); g.gain.exponentialRampToValueAtTime(0.0005, t0 + len);
+      o.connect(g); o.start(t0); o.stop(t0 + len + 0.05);
+    };
+    const noise1 = function (freq, len, vol) {
+      if (!nbuf) return;
+      const src = ctx.createBufferSource(), f = ctx.createBiquadFilter();
+      src.buffer = nbuf; f.type = 'lowpass'; f.frequency.setValueAtTime(freq, t0); f.frequency.exponentialRampToValueAtTime(60, t0 + len);
+      g.gain.setValueAtTime(vol, t0); g.gain.exponentialRampToValueAtTime(0.0005, t0 + len);
+      src.connect(f); f.connect(g); src.start(t0, Math.random()); src.stop(t0 + len + 0.05);
+    };
+    const far = Math.max(0, 1 - (d || 0) / 1500);
+    if (kind === 'laser') tone1('square', 1400, 300, 0.09, 0.05);
+    else if (kind === 'elaser') { if (far > 0) tone1('sawtooth', 700, 160, 0.16, 0.05 * far); }
+    else if (kind === 'hit') tone1('triangle', 900, 1800, 0.07, 0.06);
+    else if (kind === 'hurt') noise1(1800, 0.25, 0.25);
+    else if (kind === 'boom') noise1(900, 1.4, 0.45);
+    else if (kind === 'warp') tone1('sine', 120, 1600, 3.0, 0.12);
+    else if (kind === 'coin') { tone1('triangle', 880, 1760, 0.35, 0.08); }
+    else if (kind === 'pulse') tone1('sawtooth', 90, 900, 1.2, 0.07);        // パルスエンジンの起動
+    else if (kind === 'land') noise1(500, 0.9, 0.18);                        // 着陸（脚が地面に着く）
+    else if (kind === 'takeoff') noise1(1400, 1.6, 0.16);                    // 離陸の噴射
+  };
   COL.toggleMute = function () {
     muted = !muted;
     COL.muted = muted;                             // テレビの音も消す（js/tv.js）
@@ -125,6 +155,17 @@
       urban = COL.GRID_ZONES[zone] ? (zone === 'downtown' || zone === 'commercial' ? 1 : 0.55) : 0;
       nature = NATURE[zone] || 0;
       water = Math.max(0, 1 - Math.max(0, d) / 180) * (zone === 'beach' || d < 60 ? 1 : 0.6);
+    }
+    // 宇宙船の中: 1階のビーチの波、水の中、ドックのうなり、操縦中・採掘艇のエンジン（js/starship.js）
+    const shp = COL.shipSoundInfo ? COL.shipSoundInfo() : null;
+    if (shp) {
+      set('wind', shp.wind || 0); set('city', 0); set('rail', 0, 0.3);       // 惑星の上・大気の中では風（js/starship.js）
+      set('waves', (0.2 * shp.waves + 0.25 * shp.uw) * (0.75 + 0.25 * Math.sin(ctx.currentTime * 0.9)));
+      set('rush', Math.min(0.25, shp.warp * 0.25), 0.3);
+      set('dock', shp.dock);
+      set('engine', shp.engine ? 0.04 + 0.05 * Math.min(1, shp.speed / 150) : 0, 0.15);
+      engine.frequency.setTargetAtTime(45 + shp.speed * 0.6, ctx.currentTime, 0.15);
+      return;
     }
     const uw = COL.underwater ? 1 : 0, riding = COL.onTrain ? 1 : 0, driving = (COL.driving || COL.pilot) ? 1 : 0;
     set('wind', (0.05 + 0.10 * (1 - low)) * (1 - uw) * (inDock ? 0.2 : 1));

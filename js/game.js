@@ -38,6 +38,77 @@
     return n;
   };
   COL.newCargo = function () { return { counts: ECON.ORES.map(function () { return 0; }), rare: false }; };
+  // ---- 宇宙船アクアリス号（js/starship.js）の値段と、ワープで行ける宙域 ----
+  //  船 3,000万 → ワープドライブ 1,000万（これが無いと他の宙域へ行けない）→ 光るレアクラゲ 1億
+  //  宙域では 2階の格納庫から採掘艇で出て掘り、母船へ戻ると貨物室へ移す。コロニーのドックに入港すると全部売れる
+  ECON.SHIP_PRICE = 30000000;
+  ECON.WARP_PRICE = 10000000;
+  ECON.JELLY_PRICE = 100000000;
+  ECON.CRAFT_HOLD = 10;          // 採掘艇に1回で積める数（レアは数えない）
+  ECON.SHIP_HOLD = 30;           // 母船の貨物室に入る数（レアは数えない）
+  // enemies: 現れる宇宙人の船の数, hp: 敵1機を落とすのに要る命中数, dmg: 敵の弾1発で減るシールド, bounty: 1機落とした報酬
+  ECON.REGIONS = [
+    { id: 'colony', name: 'コロニー周辺', desc: 'ふるさとのスペースコロニー。ドックに入港すると貨物室の採掘物が売れます', fuel: 0, enemies: 0, ores: [], rare: null },
+    { id: 'ring', name: '環の巨大ガス惑星', desc: '空の半分をおおう縞模様の惑星と、氷の環。敵はいません', fuel: 100000, enemies: 0,
+      rock: [0.70, 0.80, 0.90],
+      ores: [{ id: 'ice', name: '氷結晶', value: 150000, w: 0.65, col: [0.55, 0.85, 1.0] },
+             { id: 'he3', name: 'ヘリウム3結晶', value: 250000, w: 0.35, col: [1.0, 0.85, 0.35] }],
+      rare: { id: 'rainbowIce', name: '虹氷', value: 2000000, col: [0.6, 1.0, 0.8] } },
+    { id: 'nebula', name: '虹色の星雲', desc: '色とりどりのガスの雲の中。星が生まれる場所です。敵はいません', fuel: 300000, enemies: 0,
+      rock: [0.30, 0.24, 0.34],
+      ores: [{ id: 'nebCrystal', name: '星雲結晶', value: 400000, w: 0.6, col: [1.0, 0.45, 0.85] },
+             { id: 'gasCore', name: '輝くガス核', value: 600000, w: 0.4, col: [0.35, 1.0, 0.9] }],
+      rare: { id: 'starEgg', name: '星の卵', value: 5000000, col: [1.0, 0.95, 0.6] } },
+    { id: 'pulsar', name: '中性子星', desc: '青白く光る星が光線を回しています。宇宙人の船が見張っています（2機）', fuel: 600000, enemies: 2, hp: 4, dmg: 7, bounty: 300000,
+      rock: [0.26, 0.27, 0.30],
+      ores: [{ id: 'heavy', name: '超重元素', value: 800000, w: 0.6, col: [0.45, 0.65, 1.0] },
+             { id: 'nIron', name: '中性子鉄', value: 1100000, w: 0.4, col: [0.85, 0.9, 1.0] }],
+      rare: { id: 'pulsarGem', name: 'パルサー結晶', value: 10000000, col: [0.5, 0.8, 1.0] } },
+    { id: 'wreck', name: '古代の難破船の墓場', desc: '大昔の巨大な船の残骸が漂う宙域。宇宙人の船が3機います', fuel: 1000000, enemies: 3, hp: 5, dmg: 9, bounty: 500000,
+      rock: [0.36, 0.26, 0.20],
+      ores: [{ id: 'alloy', name: '古代合金', value: 1300000, w: 0.6, col: [1.0, 0.65, 0.25] },
+             { id: 'relic', name: '古代遺物', value: 1800000, w: 0.4, col: [0.4, 1.0, 0.5] }],
+      rare: { id: 'ancientCore', name: '古代のコア', value: 15000000, col: [1.0, 0.4, 0.3] } },
+    { id: 'blackhole', name: 'ブラックホールの縁', desc: '光がゆがむ円盤のそば。いちばん危険で、いちばん珍しい物が採れます。宇宙人の船が4機', fuel: 1500000, enemies: 4, hp: 6, dmg: 11, bounty: 800000,
+      rock: [0.10, 0.10, 0.12],
+      ores: [{ id: 'darkMatter', name: '暗黒物質結晶', value: 2200000, w: 0.6, col: [0.7, 0.35, 1.0] },
+             { id: 'spacetime', name: '時空結晶', value: 3000000, w: 0.4, col: [1.0, 1.0, 1.0] }],
+      rare: { id: 'horizon', name: '事象の地平の欠片', value: 25000000, col: [1.0, 0.55, 0.15] } },
+  ];
+  // 採掘物の id → { name, value }
+  ECON.ITEMS = {};
+  ECON.REGIONS.forEach(function (R) {
+    R.ores.forEach(function (o) { ECON.ITEMS[o.id] = { name: o.name, value: o.value, rare: false }; });
+    if (R.rare) ECON.ITEMS[R.rare.id] = { name: R.rare.name, value: R.rare.value, rare: true };
+  });
+  // 宙域 R の隕石の鉱石を、0〜1 の乱数 v から選ぶ（ores の番号）
+  COL.pickRegionOre = function (R, v) {
+    for (let k = 0; k < R.ores.length; k++) { if (v < R.ores[k].w) return k; v -= R.ores[k].w; }
+    return 0;
+  };
+  // 採掘物の入れ物は { id: 個数 }。売値と、数（レアは数えない）
+  COL.holdValue = function (h) {
+    let s = 0;
+    for (const id in h) if (ECON.ITEMS[id]) s += ECON.ITEMS[id].value * (h[id] | 0);
+    return s;
+  };
+  COL.holdCount = function (h) {
+    let n = 0;
+    for (const id in h) if (ECON.ITEMS[id] && !ECON.ITEMS[id].rare) n += h[id] | 0;
+    return n;
+  };
+  // 採掘艇の積み荷 from を母船の貨物室 to へ移す。入りきらない分は捨てる。戻り値: 捨てた数
+  COL.holdMove = function (from, to) {
+    let lost = 0;
+    for (const id in from) {
+      const it = ECON.ITEMS[id];
+      if (!it) continue;
+      let n = from[id] | 0;
+      if (!it.rare) { const room = Math.max(0, ECON.SHIP_HOLD - COL.holdCount(to)); if (n > room) { lost += n - room; n = room; } }
+      if (n > 0) to[id] = (to[id] | 0) + n;
+    }
+    return lost;
+  };
   // 金額の表示（3桁ごとの区切り）
   COL.fmtCr = function (n) {
     return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',') + ' Cr';
@@ -51,7 +122,8 @@
     const lamps = [];
     for (let k = 0; k < LAMPS; k++) lamps.push(k === 0 ? 1 : 0);      // 最初は居間だけ点いている
     return { id: '', name: '', dev: false, created: 0, updated: 0,
-             money: 0, owned: false, trips: 0, day: 1, lamps: lamps, clock: 10, pos: null, hotelPaid: false, hotelVisited: false };
+             money: 0, owned: false, trips: 0, day: 1, lamps: lamps, clock: 10, pos: null, hotelPaid: false, hotelVisited: false,
+             shipOwned: false, warpOwned: false, jelly: false, shipHold: {}, shipAt: null, planetsVisited: {} };
   };
   const num = function (v, d) { return typeof v === 'number' && isFinite(v) ? v : d; };
   const vec3 = function (a) { return Array.isArray(a) && a.length === 3 && a.every(function (v) { return typeof v === 'number' && isFinite(v); }); };
@@ -66,6 +138,17 @@
     if (Array.isArray(d.lamps)) for (let k = 0; k < LAMPS; k++) s.lamps[k] = d.lamps[k] ? 1 : 0;
     s.clock = ((num(d.clock, 10) % 24) + 24) % 24;
     if (d.pos && vec3(d.pos.p) && vec3(d.pos.f)) s.pos = { p: d.pos.p.slice(), f: d.pos.f.slice(), pitch: num(d.pos.pitch, 0), fly: !!d.pos.fly };
+    // 宇宙船: 持っている物と、貨物室の中身、船に乗ったまま保存したときの様子
+    s.shipOwned = !!d.shipOwned; s.warpOwned = !!d.warpOwned && s.shipOwned; s.jelly = !!d.jelly && s.shipOwned;
+    if (d.shipHold && typeof d.shipHold === 'object') for (const id in d.shipHold) if (ECON.ITEMS[id] && (d.shipHold[id] | 0) > 0) s.shipHold[id] = d.shipHold[id] | 0;
+    // 降り立ったことのある惑星（'宙域:番号' → 1）
+    if (d.planetsVisited && typeof d.planetsVisited === 'object') for (const k in d.planetsVisited) if (/^\d+:\d+$/.test(k)) s.planetsVisited[k] = 1;
+    const a = d.shipAt;
+    if (s.shipOwned && a && typeof a === 'object' && vec3(a.w) && vec3(a.P) && Array.isArray(a.q) && a.q.length === 4) {
+      const reg = Math.max(0, Math.min(ECON.REGIONS.length - 1, a.region | 0));
+      s.shipAt = { region: reg, docked: !!a.docked && reg === 0, w: a.w.slice(), yaw: num(a.yaw, 0), pitch: num(a.pitch, 0),
+                   P: a.P.slice(), q: a.q.map(function (v) { return num(v, 0); }), seed: a.seed >>> 0 };
+    }
     return s;
   }
   const newId = function () { return 'p' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36); };
