@@ -543,8 +543,8 @@ function appMain() {
     COL.updateEnv(dt, keys.KeyT ? (aboard ? COL.shipTimeScale() : 90) : 1);   // T を押している間は時刻を早送り（宇宙船の中はずっと速い）
     if (COL.clock < clock0) { COL.save.day++; COL.storeSave(); }     // 0時をまたいだら日付を進める
     updateCamera();
+    COL.updateTV(player, camera);                       // テレビの音・空中の画面の動き・重ねて映す動画の位置（js/tv.js。ワープ先の船の中でも）
     if (!away) {
-      COL.updateTV(player, camera);                     // テレビの音と、重ねて映す動画の位置（js/tv.js）
       COL.updateLife(dt, player);
       COL.updateWhales(dt, player, camera, renderer);
     }

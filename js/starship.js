@@ -270,7 +270,7 @@
   // ================= 船の中を歩く・泳ぐ・飛ぶ =================
   //  場所: 0 = ガラスの球（海とビーチ）, 1 = 本体の1階, 2 = 本体の2階。後ろの壁（z = DOOR_Z）より前なら本体（高さで階を決める）
   const zoneOf = function (p) { return p[2] < SK.DOOR_Z ? 0 : p[1] > SK.FL2 - 1 ? 2 : 1; };
-  const ZONE_NAME = ['ガラスの球（海とビーチ）', '1階（大広間・ラウンジ・客室・格納庫）', '2階（回廊・ダイニング・ブリッジ）'];
+  const ZONE_NAME = ['ガラスの球（海とビーチ）', '1階（大広間・ラウンジ・客室・格納庫）', '2階（回廊・ダイニング・乗員の個室・船長室・ブリッジ）'];
   // 天井: 球は殻、1階は天井（吹き抜けは2階の天井）、2階は天井か、ブリッジの前の低い屋根
   const ceilOf = function (z, p) {
     if (z === 0) return SK.shellHigh(p[0], p[2]);
@@ -424,7 +424,7 @@
       if (s.deck === 1) {
         const canLeave = S.docked && !busy && S.region === 0;
         if (use) goDeck(2); else if (alt && canLeave) leaveShip(COL.player);
-        return 'エレベーター　E: 2階（回廊・ダイニング・ブリッジ）へ' + (canLeave ? '　／　Q: 下船する（宇宙港ドックへ）' : '');
+        return 'エレベーター　E: 2階（ダイニング・乗員の個室・船長室・ブリッジ）へ' + (canLeave ? '　／　Q: 下船する（宇宙港ドックへ）' : '');
       }
       if (use || alt) goDeck(1);
       return 'エレベーター　E: 1階（大広間・ラウンジ・客室・格納庫）へ　／　海とビーチへは 1階の後ろの自動ドアから（大階段でも下りられます）';
@@ -432,7 +432,7 @@
     if (s.id === 'tv') {
       const on = COL.tvOn(s.tv);
       if (use) COL.setTV(s.tv, !on);
-      return (s.tv === 'ship' ? 'シアター' : 'テレビ') + '　E: ' + (on !== !!use ? '消す' : 'つける');
+      return (s.tv === 'ship' ? 'シアター（空中の大画面）' : 'テレビ（空中に浮かぶ大画面）') + '　E: ' + (on !== !!use ? '消す' : 'つける');
     }
     if (s.id === 'bed') {
       if (use || alt) sleep(use ? 7 : 18);
@@ -877,6 +877,9 @@
     doorStep(dt);
     if (S.mode === 'walk') {
       walkStep(inp, dt);
+      // 個室・船長室に入ったら名前を出す
+      const rm = SK.roomAt ? SK.roomAt(S.w.p) : null;
+      if (rm !== S.room) { S.room = rm; if (rm) COL.toast(rm.name, 2.2); }
       const s = nearSpot();
       if (s) text = spotAction(s, use, alt);
       else if (S.auto) text = S.auto.kind === 'warp' ? 'ワープ中…' : S.auto.kind === 'undock' ? '発進中…' : '入港中…';
@@ -948,7 +951,7 @@
              '宙域　 ' + ECON.REGIONS[S.region].name + '\n' +
              '貨物室 ' + COL.holdCount(S.hold) + ' / ' + ECON.SHIP_HOLD + '（' + COL.fmtCr(COL.holdValue(S.hold)) + '）';
     }
-    const where = S.mode === 'craft' ? '採掘艇' + (S.craft && S.craft.frame ? '・惑星' + S.craft.frame.name + (S.craft.atmo ? 'の空' : 'のそば') : '') : S.mode === 'helm' ? '2階・操縦席' : ZONE_NAME[zoneOf(S.w.p)] + (S.w.swim ? '・水泳' : S.w.fly ? '・飛行' : '');
+    const where = S.mode === 'craft' ? '採掘艇' + (S.craft && S.craft.frame ? '・惑星' + S.craft.frame.name + (S.craft.atmo ? 'の空' : 'のそば') : '') : S.mode === 'helm' ? '2階・操縦席' : ZONE_NAME[zoneOf(S.w.p)] + (S.room ? '・' + S.room.name : '') + (S.w.swim ? '・水泳' : S.w.fly ? '・飛行' : '');
     return '場所　 宇宙船アクアリス号・' + where + '\n' +
            '宙域　 ' + ECON.REGIONS[S.region].name + (S.docked ? '（宇宙港ドックに停泊中）' : '') + '\n' +
            '貨物室 ' + COL.holdCount(S.hold) + ' / ' + ECON.SHIP_HOLD + '（' + COL.fmtCr(COL.holdValue(S.hold)) + '）';

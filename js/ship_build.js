@@ -31,6 +31,9 @@
   const Z1_END = 230, Z2_END = 226;                                     // 1階・2階の前の端
   const WIN1 = [3.2, 8.8], WIN2 = [12.2, 18.2], WIN_Z0 = DOOR_Z + 3, WIN1_Z1 = 227, WIN2_Z1 = 209, SCREEN_Z0 = 194, SCREEN_Z1 = 232;
   const LS = 6;                                                         // 天井の灯りの間隔
+  // 2階の乗員の個室（書斎の両わきの窓ぎわ。|x| > x、z0 から幅 w を n 室）と船長室（右の前。x > x0、z0〜z1、zb より前は寝室）
+  const CAB = { x: 44, z0: 102, w: 10, n: 6, door: [7.0, 9.2], dh: 3.0 };
+  const SUITE = { x0: 24, z0: 162, z1: 194, zb: 180, door: [32.4, 35.6], dh: 3.6 };
   const ENG = { x: 62, y: -8, z0: 34, z1: 162, r: 8.6 };                // 両わきのエンジン
   // 海底の高さ: ドアの前のビーチ（y = 2）→ 波打ちぎわ → ひざの深さの浅瀬 → サンゴの斜面 → 深い所（底はガラス）
   const SAND = [[2.0, 33, 24], [1.6, 24, 12], [9, 14, -6], [12, -2, -22], [12, -18, -34]];
@@ -473,7 +476,10 @@ ${lampGL}
         if (!lightOn(q, cy)) continue;
         vec3 L = vec3(q.x, cy - 0.15, q.y) - p; float d2 = dot(L, L); L *= inversesqrt(d2);
         float cone = smoothstep(0.84, 0.985, L.y);
-        float a = 34.0 / (d2 + 3.0) * (0.08 + 0.92 * cone);
+        // 3×3 の灯りの外側の列は、外へ出る手前で弱めてから外す（格子の境目で光がいきなり切れて筋になるのを防ぐ）
+        vec2 o = abs(q - p.xz) / ${f(LS)};
+        float win = (1.0 - smoothstep(1.0, 1.5, o.x)) * (1.0 - smoothstep(1.0, 1.5, o.y));
+        float a = 34.0 / (d2 + 3.0) * (0.08 + 0.92 * cone) * win;
         float nl = max(dot(N, L), 0.0);
         dif += nl * a;
         spc += pow(max(dot(N, normalize(L + Vd)), 0.0), shin) * a * nl * (shin + 8.0) / 40.0;
@@ -493,14 +499,19 @@ ${lampGL}
     vec3 roomRefl(vec3 p, vec3 R, float rough) {
       float cy = ceilOf(p);
       vec3 c = vec3(0.10, 0.09, 0.085);
-      if (R.y > 0.02) {
-        float t = (cy - 0.15 - p.y) / R.y;
-        vec3 h = p + R * t;
-        vec2 q = (floor(h.xz / ${f(LS)}) + 0.5) * ${f(LS)};
-        float r = 0.3 + rough * t * 0.5, d = length(h.xz - q);
-        c = mix(vec3(0.34, 0.31, 0.27), vec3(0.18, 0.16, 0.14), smoothstep(0.0, 25.0, t));
-        if (lightOn(q, cy)) c += ${LCOL} * exp(-d * d / (r * r)) * 4.0 * 0.09 / (r * r) * smoothstep(70.0, 20.0, t);
-      }
+      // 上へ向かう反射に天井が映る。水平の所でいきなり切り替わらないように、なめらかに混ぜる
+      float up = smoothstep(0.0, 0.1, R.y);
+      float t = (cy - 0.15 - p.y) / max(R.y, 0.02);
+      vec3 h = p + R * t;
+      vec2 fp = fwidth(h.xz);
+      vec2 q = (floor(h.xz / ${f(LS)}) + 0.5) * ${f(LS)};
+      float r = 0.3 + rough * t * 0.5, d = length(h.xz - q);
+      vec3 ce = mix(vec3(0.34, 0.31, 0.27), vec3(0.18, 0.16, 0.14), smoothstep(0.0, 25.0, t));
+      // 灯りの丸い光。1つの画素に映る天井が光の大きさより広い所（遠く・斜め）は、ならした明るさにする（縞のちらつきを防ぐ）
+      float spot = lightOn(q, cy) ? exp(-d * d / (r * r)) * 4.0 * 0.09 / (r * r) : 0.0;
+      float avg = 4.0 * 0.09 * 3.1416 / ${f(LS * LS)};
+      ce += ${LCOL} * mix(spot, avg, smoothstep(0.25, 1.0, max(fp.x, fp.y) / r)) * smoothstep(70.0, 20.0, t);
+      c = mix(c, ce, up);
       if (holeAt(p.xz) || p.y > ${f(CE1 + 0.3)}) {
         vec3 d = chandP - p; float tc = dot(d, R);
         if (tc > 0.0) { float m2 = dot(d, d) - tc * tc, r2 = 4.0 + rough * tc * tc * 0.05; c += vec3(1.0, 0.9, 0.7) * 2.5 * exp(-m2 / r2); }
@@ -537,8 +548,11 @@ ${lampGL}
   // 部屋の中と、ガラスの球の中の物（見た目の種類 sty で描き分ける。光は場所で決まる: 本体の部屋 = 天井の灯り、球の中 = 空）
   //  0 つや消し, 1 壁（仕切り）, 2 光る物, 3 塗装, 4 つや消し（白）, 5 床（場所で 大理石・寄木・絨毯・石・格納庫）, 6 黒い金属,
   //  7 木（くるみ・チーク）, 8 画面, 9 金, 10 布・ベルベット, 11 黒い漆, 12 クロム, 13 天井, 14 水（ジャグジー）, 15 クリスタル,
-  //  16 革, 18 石の外壁, 19 光るオニキス, 21 外板の内側の壁（窓を抜く）, 22 天井（窓と吹き抜けを抜く）, 23 後ろの壁の内側, 24 大理石（抜かない）
-  const FS = COMMON + SKY + SHAPE + DOMELIGHT + ROOMLIGHT + COL.GL.CAUSTIC + GRIDLINE + `
+  //  16 革, 18 石の外壁, 19 光るオニキス, 21 外板の内側の壁（窓を抜く）, 22 天井（窓と吹き抜けを抜く）, 23 後ろの壁の内側, 24 大理石（抜かない）, 25 額の絵
+  // 画面の色は 8 ビットの段なので、広い壁のなめらかな明るさの変化が等高線のような縞に見える。画素ごとの動かない細かなざらつきを足して消す
+  const DITHER = `
+    vec3 dither(vec3 c) { float n = sh21(gl_FragCoord.xy) + sh21(gl_FragCoord.xy + vec2(17.31, 9.73)) - 1.0; return c + n * ${f(1.2 / 255)}; }`;
+  const FS = COMMON + SKY + SHAPE + DOMELIGHT + ROOMLIGHT + COL.GL.CAUSTIC + GRIDLINE + DITHER + `
     varying vec3 vL, vN, vC;
     varying float vS;
     int floorZone(vec3 p) {
@@ -548,6 +562,8 @@ ${lampGL}
         if (p.z > 121.0 && p.z < 171.0 && p.x < -18.0) return 3;
         return 0;
       }
+      if (abs(p.x) > ${f(CAB.x + 0.2)} && p.z > ${f(CAB.z0)} && p.z < ${f(CAB.z0 + CAB.n * CAB.w)}) return 6;
+      if (p.x > ${f(SUITE.x0 + 0.1)} && p.z > ${f(SUITE.z0)} && p.z < ${f(SUITE.z1)}) return p.z > ${f(SUITE.zb)} ? 7 : 1;
       if (p.z > 76.0 && p.z < 121.0) return 1;
       if (p.z > 166.0) return 5;
       if (p.z > 121.0) return 2;
@@ -555,7 +571,7 @@ ${lampGL}
     }
     bool woodWall(vec3 p) {
       if (p.y < ${f(CE1)}) return p.z > 76.0 && p.z < 120.0 && abs(p.x) > 24.0;
-      return p.z > 76.0 && p.z < 166.0;
+      return (p.z > 76.0 && p.z < 166.0) || (p.x > ${f(SUITE.x0)} && p.z > ${f(SUITE.z0)} && p.z < ${f(SUITE.z1)});
     }
     float fbm3(vec2 p) { return svn(p) * 0.55 + svn(p * 2.03 + 3.1) * 0.28 + svn(p * 4.11 + 7.7) * 0.17; }
     vec3 marble(vec2 q, float k) {
@@ -595,7 +611,7 @@ ${lampGL}
       float dk = clamp(1.0 - length(fwidth(vL)) * 3.0, 0.0, 1.0);          // 遠い所は細かい模様を消す
       if (s == 5 || s == 24) {
         int zone = s == 5 ? floorZone(vL) : 0;
-        vec2 q = vL.xz;
+        vec2 q = (s == 24 && abs(N.y) < 0.5) ? (abs(N.x) > abs(N.z) ? vL.zy : vL.xy) : vL.xz;     // 壁の大理石は壁の面の模様
         if (zone == 0) {
           base = marble(q, dk) * (s == 24 ? vC : vec3(1.0));
           base *= 1.0 - 0.30 * gridLine(q, 1.5, 0.005);
@@ -611,10 +627,17 @@ ${lampGL}
           gloss = 0.45; rough = 0.12; ks = 0.04; shin = 60.0;
         } else if (zone == 2 || zone == 5) {
           vec2 d = abs(fract(vec2(q.x + q.y, q.x - q.y) / 2.4) - 0.5);
-          float pat = (1.0 - smoothstep(0.0, 0.04, abs(d.x - 0.25))) + (1.0 - smoothstep(0.0, 0.04, abs(d.y - 0.25)));
+          float pat = lineAA((d.x - 0.25) * 2.4, 0.096) + lineAA((d.y - 0.25) * 2.4, 0.096);
           base = zone == 2 ? vec3(0.10, 0.13, 0.22) : vec3(0.12, 0.13, 0.19);
           base = mix(base, vec3(0.62, 0.50, 0.30), clamp(pat, 0.0, 1.0) * 0.25 * dk) * (0.9 + 0.15 * svn(q * 9.0) * dk);
           shin = 6.0; ks = 0.0; sheen = 0.35;
+        } else if (zone == 6 || zone == 7) {
+          // 個室の絨毯（細かい格子の織り）と、船長室の寝室の毛足の長い絨毯
+          vec2 g = abs(fract(q / 0.6) - 0.5);
+          float pat = zone == 6 ? lineAA((max(g.x, g.y) - 0.42) * 0.6, 0.012) : 0.0;
+          base = zone == 6 ? vec3(0.58, 0.52, 0.45) : vec3(0.80, 0.76, 0.69);
+          base = mix(base, base * 0.8, pat * dk) * (0.92 + 0.12 * svn(q * 15.0) * dk);
+          shin = 6.0; ks = 0.0; sheen = zone == 6 ? 0.3 : 0.6;
         } else if (zone == 3) {
           vec2 id = floor(q / 1.2);
           base = vec3(0.22, 0.23, 0.24) * (0.85 + 0.25 * sh21(id)) * (0.92 + 0.1 * svn(q * 4.0));
@@ -653,7 +676,7 @@ ${lampGL}
         }
         // 壁ぎわの光の溝
         float edge = xIn(cyl - 0.3, vL.z) - abs(vL.x);
-        emis += ${LCOL} * smoothstep(2.2, 0.4, edge) * 0.35 * lampK;
+        emis += ${LCOL} * smoothstep(2.2, 0.4, edge) * 0.35 * lampK * step(cyl - 0.5, vL.y);
         shin = 10.0; ks = 0.01;
       } else if (s == 7) {
         float g = sin((vL.x + vL.z) * 3.0 + svn(vec2(vL.x + vL.z, vL.y) * vec2(0.6, 6.0)) * 6.0);
@@ -687,6 +710,15 @@ ${lampGL}
         base = vC * 0.4;
         emis = vC * (0.55 + 0.9 * smoothstep(0.3, 0.8, t)) * lampK;
         gloss = 0.6; rough = 0.05; ks = 0.05; shin = 120.0;
+      } else if (s == 25) {
+        // 額の中の絵（宇宙の抽象画: 夜の青・青緑の雲・金の光・星）。模様は置いた場所で変わる
+        vec2 q = vec2(abs(N.x) > abs(N.z) ? vL.z : vL.x, vL.y) * 0.9;
+        float a = fbm3(q * 0.8), b = fbm3(q * 2.1 + 5.0), st = sh21(floor(q * 46.0));
+        base = mix(vec3(0.03, 0.05, 0.16), vec3(0.08, 0.40, 0.50), smoothstep(0.32, 0.68, a));
+        base = mix(base, vec3(0.92, 0.62, 0.28), smoothstep(0.58, 0.82, b) * 0.8);
+        base = mix(base, vec3(0.96, 0.92, 0.84), smoothstep(0.42, 0.62, a * b * 1.5) * 0.7);
+        base += vec3(0.9) * step(0.993, st) * dk;
+        shin = 12.0; ks = 0.03;
       } else if (s == 3) {
         gloss = 0.4; rough = 0.08; ks = 0.08; shin = 120.0;
       } else if (s == 6) {
@@ -705,7 +737,7 @@ ${lampGL}
       }
       if (sheen > 0.0) c += base * dif * sheen * pow(1.0 - max(dot(N, Vd), 0.0), 2.0);
       c += emis;
-      gl_FragColor = vec4(waterTint(c, vL), 1.0);
+      gl_FragColor = vec4(dither(waterTint(c, vL)), 1.0);
     }`;
   // 外から見る船の部品（エンジン・灯り・アンテナ）: 外の恒星と、まわりの光で照らす
   const ENVREFL = `
@@ -832,7 +864,7 @@ ${lampGL}
       #endif
     }`;
   // ガラスの球の内側の金属（入り江の壁と、ビーチの上のひさし）: チークの羽目板と白い壁、継ぎ目に沿った金の縁と灯り
-  const SHELLIN_FS = COMMON + SKY + SHAPE + DOMELIGHT + GRIDLINE + `
+  const SHELLIN_FS = COMMON + SKY + SHAPE + DOMELIGHT + GRIDLINE + DITHER + `
     varying vec3 vL, vN;
     void main() {
       if (vL.z > ${f(DOOR_Z - 0.02)}) discard;
@@ -858,7 +890,7 @@ ${lampGL}
       domeLight(vL, N, Vd, shin, dif, spc);
       vec3 c = base * dif * (1.0 - metal) + spc * mix(vec3(ks), base, metal);
       c += skyCol(reflect(-Vd, N)) * metal * base * 0.6;
-      gl_FragColor = vec4(waterTint(c + emis, vL), 1.0);
+      gl_FragColor = vec4(dither(waterTint(c + emis, vL)), 1.0);
     }`;
   // 球の中の床（砂とガラス）
   const BED_VS = `
@@ -866,7 +898,7 @@ ${lampGL}
     varying vec3 vL, vN;
     varying float vG;
     void main() { vL = position; vN = normal; vG = ex; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
-  const BED_FS = COMMON + SKY + SHAPE + DOMELIGHT + COL.GL.CAUSTIC + GRIDLINE + DIAGRID + `
+  const BED_FS = COMMON + SKY + SHAPE + DOMELIGHT + COL.GL.CAUSTIC + GRIDLINE + DIAGRID + DITHER + `
     varying vec3 vL, vN;
     varying float vG;
     void main() {
@@ -907,7 +939,7 @@ ${lampGL}
         // 波打ちぎわの泡
         float foam = (1.0 - smoothstep(0.0, 0.25, abs(y - 0.02 - 0.06 * sin(time * 1.3 + vL.x * 0.3)))) * (0.5 + 0.5 * svn(vL.xz * 3.0 + time * 0.4));
         c = mix(c, (skyAmbC + skySunC * 0.6) * 1.05, foam * 0.6);
-        gl_FragColor = vec4(waterTint(c, vL), 1.0);
+        gl_FragColor = vec4(dither(waterTint(c, vL)), 1.0);
       #endif
     }`;
   // 海面（上からも下からも見える）
@@ -1658,12 +1690,8 @@ ${lampGL}
       mb.box(sd * 30, y + 1.03, DZ, 1.3, 0.06, 14.1, BLACK, 11);
       for (let k = -1; k <= 1; k++) { mb.cyl(sd * 30, y + 1.4, DZ + k * 5, 0.5, 0.7, GOLD, 9); mb.sph(sd * 30, y + 1.95, DZ + k * 5, 0.5, 0.4, 0.5, WARM, 2); }
     }
-    // ---- 書斎と星図: 本棚（色とりどりの背表紙）、革の椅子、星図の台 ----
+    // ---- 書斎と星図: 革の椅子、星図の台（本棚は両わきの個室の壁に。buildCabins） ----
     for (let sd = -1; sd <= 1; sd += 2) {
-      for (let z = 126; z <= 160; z += 6) {
-        const xw = xIn(y + 3, z) - 0.9;
-        for (let k = 0; k < 4; k++) fur(2, 'bookshelf', sd * (xw + 0.27), y, z + 0.7 + k * 1.2, -sd * Math.PI / 2, { s: [1, 1.5, 1] });
-      }
       armchair(mb, 2, sd * 30, y, 136, sd * 1.2, LEATHER);
       armchair(mb, 2, sd * 30, y, 154, sd * 1.9, LEATHER);
       roundTable(mb, 2, sd * 32, y, 145, 0.8, 0.55);
@@ -1694,7 +1722,7 @@ ${lampGL}
     for (let sd = -1; sd <= 1; sd += 2) {
       sbox(mb, 2, sd * 18, y, 184, 1.3, 1.05, 14, BLACK, 11);
       mb.geo(G.box, mat(sd * 17.6, y + 1.2, 184, 0, 0, sd * 0.6, 0.06, 0.9, 13), [0.3, 0.9, 1.0], 8);
-      planter(mb, 2, sd * 26, y, 176, 1.0, 0);
+      if (sd < 0) planter(mb, 2, sd * 26, y, 176, 1.0, 0);          // 右（+x）は船長室
     }
     SK.warpHolo = [0, y + 4.7, 182];
   }
@@ -1703,10 +1731,11 @@ ${lampGL}
   // ---- 足した部屋と設備: シアター・遊びの部屋（2階）、ジム・キッチン（1階）、寝室のテレビ、浴室の洗面台と浴槽 ----
   function buildExtras(mb) {
     const P = Math.PI, H2 = P / 2;
-    const tv = function (deck, id, x, y, z, ry, s, sx, sz, r) {
+    // holo: 空中の大画面 [幅, 中心 x, y, z]（js/tv.js）
+    const tv = function (deck, id, x, y, z, ry, s, sx, sz, r, holo) {
       const t = fur(deck, 'tv', x, y, z, ry, { s: s }, true);
       if (!t) return;
-      SK.tvList.push({ id: id, a: t.anchor('screen'), ny: ry });
+      SK.tvList.push({ id: id, a: t.anchor('screen'), ny: ry, holo: holo });
       spots.push({ id: 'tv', tv: id, deck: deck, p: [sx, deck === 2 ? FL2 : FL1, sz], r: r });
     };
     // 2階の右: ホームシアター（7m の画面・2列の革の椅子・大きなスピーカー）
@@ -1717,7 +1746,7 @@ ${lampGL}
     sbox(mb, 2, -31, y, 86.75, 15, CE2 - y, 0.3, WALNUT, 7);
     for (let sd = -1; sd <= 1; sd += 2) mb.box(sd * 31, CE2 - 0.6, 86.55, 15, 0.08, 0.1, WARM, 2);
     fur(2, 'tvConsole', 31, y, 85.9, P, { s: [3.0, 1, 1.2] });
-    tv(2, 'ship', 31, y + 3.0, 86.15, P, 5.0, 31, 79, 7.5);
+    tv(2, 'ship', 31, y + 3.0, 86.15, P, 5.0, 31, 79, 7.5, [11.0, 31, y + 3.95, 84.0]);
     for (let sd = -1; sd <= 1; sd += 2) fur(2, 'speaker', 31 + sd * 5.6, y, 85.7, P, { s: 1.5 });
     for (let row = 0; row < 2; row++) for (let k = 0; k < 5; k++) fur(2, 'recliner', 31 + (k - 2) * 1.12, y, 77.5 - row * 3.4, 0);
     fur(2, 'plantPalm', 24.5, y, 85.5, 0, { s: 1.3 }); fur(2, 'plantPalm', 37.5, y, 85.5, 2, { s: 1.3 });
@@ -1752,7 +1781,7 @@ ${lampGL}
     fur(1, 'plantPalm', kx + 0.8, y, 77, 0);
     // 主寝室: ベッドに向いたテレビ、たんす2つ、鏡台、鉢植え
     fur(1, 'tvConsole', 40, y, 136.8, 0, { s: [1.6, 1, 1] });
-    tv(1, 'shipBed', 40, y + 1.17, 136.85, 0, 1.5, 40, 139.2, 2.6);
+    tv(1, 'shipBed', 40, y + 1.17, 136.85, 0, 1.5, 40, 139.2, 2.6, [4.8, 40, y + 2.55, 138.3]);
     fur(1, 'wardrobe', 47, y, 121.62, 0, { s: [1, 1.3, 1] }); fur(1, 'wardrobe', 49.05, y, 121.62, 0, { s: [1, 1.3, 1] });
     fur(1, 'dresser', 23.8, y, 121.56, 0);
     fur(1, 'plantFig', 53, y, 124, 0, { s: 1.2 }); fur(1, 'plantFig', 21, y, 168, 1, { s: 1.2 });
@@ -1768,6 +1797,421 @@ ${lampGL}
       fur(2, 'globe', sd * 25.5, y, 129, sd);
     }
   }
+
+  // ================= 乗員の個室（2階の両わきに6室ずつ）と、船長室（2階の右の前。ブリッジのとなり） =================
+  //  個室: 書斎の両わきの窓ぎわ。書斎の側の壁（|x| = CAB.x。くるみの板と本棚）から外板の窓まで。z は CAB.z0 から CAB.w ずつ
+  //    入口の側は低い天井の下に玄関・クローゼット・浴室（シャワー・洗面台・トイレ）、窓の側は高い天井の寝室
+  //    （ベッドとナイトテーブル・テレビ・ミニバー・机・窓辺の椅子）
+  //  船長室: x = SUITE.x0 の壁から外板まで、z = SUITE.z0〜SUITE.z1。玄関とバー・居間（暖炉と大きなテレビ・ピアノ）・食卓・
+  //    船長の机・寝室（z > SUITE.zb）と、窓辺の浴槽・洗面台・シャワー・トイレ
+  //  部屋の中の物は部屋ごとの形にまとめ、部屋の中にいるか戸が開いているときだけ描く（SK.update → updateRooms）
+  SK.CAB = CAB; SK.SUITE = SUITE;
+  SK.rooms = []; SK.cabDoors = [];
+  const ROOM_IV = [0.90, 0.88, 0.84];
+  const ART = { canvas: [1, 1, 1, 25] };                                 // 額の絵（シェーダーで宇宙の抽象画）
+  // 部屋ごとの布の色（頭板 fabric・ベッドの台とスロー fabric2・クッション pillow・椅子 chair）
+  const CAB_PAL = [
+    [[0.86, 0.83, 0.78], [0.10, 0.16, 0.34], [0.80, 0.62, 0.32], [0.10, 0.16, 0.34]],      // 紺と金
+    [[0.84, 0.82, 0.78], [0.06, 0.32, 0.30], [0.88, 0.80, 0.66], [0.06, 0.32, 0.30]],      // 青緑
+    [[0.80, 0.74, 0.66], [0.42, 0.08, 0.12], [0.86, 0.72, 0.50], [0.42, 0.08, 0.12]],      // ワイン色
+    [[0.82, 0.82, 0.80], [0.30, 0.38, 0.28], [0.92, 0.88, 0.80], [0.30, 0.38, 0.28]],      // セージ
+    [[0.78, 0.72, 0.64], [0.20, 0.20, 0.23], [0.72, 0.50, 0.30], [0.50, 0.26, 0.12]],      // 炭と革
+    [[0.88, 0.85, 0.80], [0.55, 0.40, 0.24], [0.96, 0.94, 0.90], [0.55, 0.40, 0.24]],      // キャメル
+  ];
+  // 天井の高さ（外板が低く曲がってくる所では外板の高さ）
+  function ceilAt(x, z) {
+    if (xIn(CE2, z) > Math.abs(x)) return CE2;
+    let lo = FL2, hi = CE2;
+    for (let i = 0; i < 30; i++) { const m = (lo + hi) / 2; if (xIn(m, z) > Math.abs(x)) lo = m; else hi = m; }
+    return lo;
+  }
+  function buildCabins(mb, glass) {
+    const P = Math.PI, y = FL2, mainFB = FB;
+    let R = null;                                                  // 今作っている部屋（中の物はその部屋の形へ）
+    const put = function (name, x, yy, z, ry, opt, noSolid) { if (R) FB = R.fb; const o = fur(2, name, x, yy, z, ry, opt, noSolid); FB = mainFB; return o; };
+    const tvAt = function (id, x, yy, z, ry, s, sx, sz, r, holo) {
+      const t = put('tv', x, yy, z, ry, { s: s }, true);
+      if (!t) return;
+      SK.tvList.push({ id: id, a: t.anchor('screen'), ny: ry, holo: holo });
+      spots.push({ id: 'tv', tv: id, deck: 2, p: [sx, FL2, sz], r: r });
+    };
+    // シャワーのガラスの仕切り（家具の anchor 'glass' = [中心, 幅, 高さ]）
+    const showerGlass = function (t, ry) {
+      const a = t && t.anchor('glass');
+      if (!a) return;
+      const dx = Math.cos(ry) * a[3] / 2, dz = -Math.sin(ry) * a[3] / 2, h = a[4] / 2;
+      glass.quad([a[0] - dx, a[1] - h, a[2] - dz], [a[0] + dx, a[1] - h, a[2] + dz], [a[0] + dx, a[1] + h, a[2] + dz], [a[0] - dx, a[1] + h, a[2] - dz], [1, 1, 1], 0, [Math.sin(ry), 0, Math.cos(ry)]);
+    };
+    // 吊り下げの灯り（棒は天井か外板まで）
+    const hang = function (x, z, s, drop) {
+      const top = ceilAt(x, z) - 0.02, yb = Math.min(top - 0.6, y + drop);
+      put('chandelierS', x, yb, z, 0, { s: s }, true);
+      R.mb.cyl(x, (yb + top) / 2, z, 0.035, top - yb, GOLD, 9, 0, 0, true);
+      R.mb.cyl(x, top - 0.04, z, 0.3, 0.08, GOLD, 9);
+    };
+    // 外板まで届く壁（z の所、厚さ t、|x| = xa から xb か外板まで）。-z の側の面と +z の側の面で色と見た目を変えられる
+    function sectWall(m, sd, z, t, xa, xb, cA, sA, cB, sB) {
+      const N = 18, M = 6, FA = [], FZ = [], E = [];
+      for (let i = 0; i <= N; i++) {
+        const yy = FL2 + (CE2 - FL2) * i / N, xe = Math.max(xa, Math.min(xb, xIn(yy, z) + 0.25)), ra = [], rb = [];
+        for (let j = 0; j <= M; j++) { const x = sd * (xa + (xe - xa) * j / M); ra.push([x, yy, z - t / 2]); rb.push([x, yy, z + t / 2]); }
+        FA.push(ra); FZ.push(rb); E.push([[sd * xe, yy, z - t / 2], [sd * xe, yy, z + t / 2]]);
+      }
+      m.grid(FA, 1, { col: cA, sty: sA, want: [0, 0, -1] });
+      m.grid(FZ, 1, { col: cB, sty: sB, want: [0, 0, 1] });
+      m.grid(E, 1, { col: cA, sty: sA, want: [sd, 0, 0] });
+      m.quad([sd * xa, FL2, z - t / 2], [sd * xa, CE2, z - t / 2], [sd * xa, CE2, z + t / 2], [sd * xa, FL2, z + t / 2], cA, sA, [-sd, 0, 0]);
+      solid(2, sd * xa, sd * Math.min(xb, xIn(FL2 + 1, z) + 0.3), FL2, CE2, z - t / 2, z + t / 2);
+    }
+    const newRoom = function (id, name, x0, x1, z0, z1) {
+      R = { id: id, name: name, deck: 2, x0: x0, x1: x1, z0: z0, z1: z1, cx: (x0 + x1) / 2, cz: (z0 + z1) / 2, mb: new MB(), fb: COL.FURN ? new COL.FURN.Bag(COL.FURN.PAL_SHIP, 'sty') : null, doors: [] };
+      SK.rooms.push(R);
+      return R;
+    };
+    const pal3 = function (c, st) { return [c[0], c[1], c[2], st || 10]; };
+
+    // 丸い当たり判定（箱を3つ重ねて円に近づける）
+    const discSolid = function (cx, cz, r, y0, y1) {
+      const a = r * 0.866, b = r * 0.5, c = r * 0.707;
+      solid(2, cx - a, cx + a, y0, y1, cz - b, cz + b);
+      solid(2, cx - b, cx + b, y0, y1, cz - a, cz + a);
+      solid(2, cx - c, cx + c, y0, y1, cz - c, cz + c);
+    };
+    // 大きな丸いジャグジー（直径 5.2m）: 大理石の段と縁・金の輪・光る湯・水ぎわの青い光・金の手すり・湯の出口・巻いたタオルと鉢
+    function jacuzzi(m, cx, cz) {
+      const RO = 2.6, RI = 2.22, RS = 3.05, H = 0.62, WY = 0.5, SEG = 96, CHROME = [0.90, 0.90, 0.92];
+      m.geo(new THREE.CylinderGeometry(RS, RS, 0.2, SEG), mat(cx, y + 0.1, cz), MARBLE, 24);
+      m.geo(ringOf(RS, 0.03), mat(cx, y + 0.2, cz, Math.PI / 2, 0, 0), GOLD, 9);
+      m.geo(new THREE.CylinderGeometry(RO, RO, H - 0.2, SEG, 1, true), mat(cx, y + 0.2 + (H - 0.2) / 2, cz), MARBLE, 24);
+      m.geo(new THREE.RingGeometry(RI, RO, SEG, 1), mat(cx, y + H, cz, -Math.PI / 2, 0, 0), MARBLE, 24);
+      m.geo(ringOf(RO, 0.035), mat(cx, y + H, cz, Math.PI / 2, 0, 0), GOLD, 9);
+      m.geo(ringOf((RI + RO) / 2, 0.018), mat(cx, y + H + 0.004, cz, Math.PI / 2, 0, 0), GOLD, 9);
+      // 内側の壁（水面から縁まで。内向きの面）と、水ぎわの青い光の帯
+      for (let k = 0; k < SEG; k++) {
+        const a0 = k / SEG * TAU, a1 = (k + 1) / SEG * TAU, am = (a0 + a1) / 2;
+        const p = function (a, yy) { return [cx + Math.cos(a) * RI, yy, cz + Math.sin(a) * RI]; };
+        m.quad(p(a0, y + WY - 0.05), p(a1, y + WY - 0.05), p(a1, y + H), p(a0, y + H), MARBLE, 24, [-Math.cos(am), 0, -Math.sin(am)]);
+      }
+      m.geo(ringOf(RI - 0.012, 0.014), mat(cx, y + WY + 0.035, cz, Math.PI / 2, 0, 0), [0.45, 0.85, 1.0], 2);
+      m.geo(new THREE.CircleGeometry(RI, SEG), mat(cx, y + WY, cz, -Math.PI / 2, 0, 0), [1, 1, 1], 14);
+      // 入る所の金の手すり（部屋の側）と、窓の側の湯の出口
+      for (const s of [-1, 1]) m.geo(new THREE.TorusGeometry(0.32, 0.022, 8, 20, Math.PI), mat(cx - RO + 0.19, y + H, cz + s * 0.75, 0, Math.PI / 2, 0), GOLD, 9);
+      m.box(cx + RO - 0.12, y + H + 0.08, cz, 0.3, 0.16, 0.7, CHROME, 12);
+      m.box(cx + RO - 0.3, y + H + 0.02, cz, 0.08, 0.05, 0.6, [0.45, 0.85, 1.0], 2);
+      // 縁の上: 巻いたタオル3つと小さな鉢、ろうそく
+      const rm2 = (RI + RO) / 2;
+      for (let i = 0; i < 3; i++) {
+        const a = 3.95, rr = rm2 + (i === 2 ? 0 : (i - 0.5) * 0.18), top = i === 2 ? 0.15 : 0;
+        m.geo(G.cyl, mat(cx + Math.cos(a) * rr, y + H + 0.085 + top, cz + Math.sin(a) * rr, 0, Math.PI / 2 - a, Math.PI / 2, 0.17, 0.42, 0.17), LINEN, 10);
+      }
+      put('plantSmall', cx + Math.cos(-0.82) * rm2, y + H, cz + Math.sin(-0.82) * rm2, 0.5, null, true);
+      for (let i = 0; i < 3; i++) {
+        const a = 2.2 + i * 0.22, x = cx + Math.cos(a) * (RI + RO) / 2, z = cz + Math.sin(a) * (RI + RO) / 2;
+        m.cyl(x, y + H + 0.06 + i * 0.02, z, 0.07, 0.12 + i * 0.04, [0.96, 0.94, 0.88], 4);
+        m.cyl(x, y + H + 0.13 + i * 0.04, z, 0.03, 0.03, WARM, 2);
+      }
+      discSolid(cx, cz, RS, y, y + 0.2);
+      discSolid(cx, cz, RO, y, y + 0.95);
+    }
+
+    // ---- 個室 1つ（sd: 右 +1 / 左 -1、k: 後ろから何番目） ----
+    function cabin(sd, k) {
+      const X = CAB.x, z0 = CAB.z0 + k * CAB.w, W = CAB.w, num = 201 + k * 2 + (sd < 0 ? 1 : 0);
+      const L = function (u) { return sd * (X + u); }, Z = function (v) { return z0 + v; };
+      const F = function (du, dv) { return Math.atan2(sd * du, dv); };
+      const cp = CAB_PAL[(k * 2 + (sd < 0 ? 3 : 0)) % CAB_PAL.length];
+      const pal = { fabric: pal3(cp[0]), fabric2: pal3(cp[1]), pillow: pal3(cp[2]) }, chair = { fabric: pal3(cp[3]), pillow: pal3(cp[2]) };
+      const d0 = CAB.door[0], d1 = CAB.door[1], DH = CAB.dh;
+      // ---- 書斎の側の壁（戸口をあける）。書斎の側は くるみの腰板・金の線・本棚・絵 ----
+      sbox(mb, 2, L(0.15), y, Z((0.15 + d0) / 2), 0.3, CE2 - y, d0 - 0.15, ROOM_IV, 1);
+      sbox(mb, 2, L(0.15), y, Z((d1 + W - 0.15) / 2), 0.3, CE2 - y, W - 0.15 - d1, ROOM_IV, 1);
+      mb.box(L(0.15), (y + DH + CE2) / 2, Z((d0 + d1) / 2), 0.3, CE2 - y - DH, d1 - d0, ROOM_IV, 1);
+      const px = L(-0.03), HW = 3.6;
+      mb.box(px, y + HW / 2, Z((0 + d0 - 0.1) / 2), 0.06, HW, d0 - 0.1, WALNUT, 7);
+      mb.box(px, y + HW / 2, Z((d1 + 0.1 + W) / 2), 0.06, HW, W - d1 - 0.1, WALNUT, 7);
+      mb.box(px, y + (DH + 0.1 + HW) / 2, Z((d0 + d1) / 2), 0.06, HW - DH - 0.1, d1 - d0 + 0.2, WALNUT, 7);
+      mb.box(L(-0.05), y + HW + 0.03, Z(W / 2), 0.1, 0.06, W, GOLD, 9);
+      mb.box(L(-0.05), y + 0.06, Z(W / 2), 0.1, 0.12, W, GOLD, 9);
+      // 戸の枠（金）・部屋の番号の札・札の上の灯り
+      for (const v of [d0 - 0.05, d1 + 0.05]) mb.box(L(-0.06), y + (DH + 0.1) / 2, Z(v), 0.12, DH + 0.1, 0.1, GOLD, 9);
+      mb.box(L(-0.06), y + DH + 0.05, Z((d0 + d1) / 2), 0.12, 0.1, d1 - d0 + 0.2, GOLD, 9);
+      mb.box(L(-0.07), y + 1.6, Z(d1 + 0.45), 0.03, 0.2, 0.34, GOLD, 9);
+      mb.box(L(-0.085), y + 1.6, Z(d1 + 0.45), 0.01, 0.12, 0.26, BLACK, 11);
+      put('wallSconce', L(-0.06), y + 2.3, Z(d1 + 0.45), F(-1, 0), null, true);
+      // 本棚4つと、その上の大きな絵
+      for (let i = 0; i < 4; i++) put('bookshelf', L(-0.06 - 0.19), y, Z(1.1 + 0.6 + i * 1.2), F(-1, 0), { s: [1, 1.4, 1] });
+      put('artFrame', L(-0.06), y + 5.7, Z(3.5), F(-1, 0), { s: [3.2, 2.6, 1], pal: ART, ao: 0.1 }, true);
+
+      const room = newRoom('cab' + num, 'クルー個室 ' + num + (sd > 0 ? '（右舷）' : '（左舷）'), Math.min(L(0.3), L(26)), Math.max(L(0.3), L(26)), Z(0.15), Z(W - 0.15));
+      const door = { x: L(0.15), z: Z((d0 + d1) / 2), k: 0, kind: 0, sd: sd, w: d1 - d0, room: room };
+      room.doors.push(door); SK.cabDoors.push(door);
+      const rm = room.mb;
+      // ---- 玄関・クローゼット・浴室（大理石の床、低い天井と縁の光） ----
+      rm.box(L(3.05), y + 0.01, Z(W / 2), 5.5, 0.02, W - 0.3, MARBLE, 24);
+      rm.box(L(3.05), y + 3.32, Z(W / 2), 5.5, 0.24, W - 0.3, CEIL, 13);
+      rm.box(L(5.82), y + 3.17, Z(W / 2), 0.04, 0.03, W - 0.3, WARM, 2);
+      rm.box(L(5.81), y + 3.45, Z(W / 2), 0.06, 0.04, W - 0.3, GOLD, 9);
+      // 浴室の壁（大理石。高さは低い天井まで）と戸口
+      sbox(rm, 2, L(5.5), y, Z(2.475), 0.2, 3.2, 4.65, MARBLE, 24);
+      sbox(rm, 2, L(0.95), y, Z(4.7), 1.3, 3.2, 0.2, MARBLE, 24);
+      sbox(rm, 2, L(4.2), y, Z(4.7), 2.8, 3.2, 0.2, MARBLE, 24);
+      rm.box(L(2.2), y + 2.9, Z(4.7), 1.2, 0.6, 0.2, MARBLE, 24);
+      const sh = put('shower', L(1.05), y, Z(0.15 + 0.475), F(0, 1));
+      showerGlass(sh, F(0, 1));
+      put('toilet', L(0.62), y, Z(3.55), F(1, 0));
+      put('vanity', L(5.1), y, Z(2.45), F(-1, 0), { s: [0.9, 1, 1] });
+      // 玄関: クローゼット・姿見・スーツケース・壁の灯り
+      put('wardrobe', L(3.6), y, Z(W - 0.15 - 0.36), F(0, -1), { s: [1, 1.2, 1] });
+      put('artFrame', L(4.2), y + 1.65, Z(4.8 + 0.01), F(0, 1), { s: [1.1, 1.4, 1], pal: ART, ao: 0.1 }, true);
+      put('suitcase', L(5.15), y, Z(W - 0.5), F(-1, 0.3));
+      put('wallSconce', L(0.3), y + 2.1, Z(6.1), F(1, 0), null, true);
+      // ---- 寝室: ベッド（頭は隣との壁）・ナイトテーブルと灯り・足もとの長椅子・敷物・頭の上の絵 ----
+      const BU = 9.6, bv = 0.15 + 1.21;
+      put('bedHotel', L(BU), y, Z(bv), F(0, 1), { pal: pal });
+      for (const s of [-1, 1]) {
+        put('nightstand', L(BU + s * 1.32), y, Z(0.57), F(0, 1));
+        put('tableLamp', L(BU + s * 1.32), y + 0.64, Z(0.55), 0, null, true);
+      }
+      put('bedBench', L(BU), y, Z(bv + 1.07 + 0.31), F(0, 1), { pal: pal });
+      put('rug', L(BU), y, Z(2.4), 0, { s: [1.6, 1, 1.7], pal: pal }, true);
+      put('artFrame', L(BU), y + 2.95, Z(0.2), F(0, 1), { s: [2.2, 1.5, 1], pal: ART, ao: 0.1 }, true);
+      // ベッドの後ろの壁: くるみの板と金の線（頭板の高さの上まで）
+      rm.box(L(BU), y + 1.8, Z(0.17), 7.4, 3.6, 0.04, WALNUT, 7);
+      rm.box(L(BU), y + 3.62, Z(0.18), 7.5, 0.05, 0.06, GOLD, 9);
+      for (const s of [-1, 1]) rm.box(L(BU + s * 3.72), y + 1.8, Z(0.18), 0.05, 3.6, 0.06, GOLD, 9);
+      put('plantFig', L(6.6), y, Z(0.75), 0.5);
+      for (const v of [1.3, 3.6]) put('wallSconce', L(5.6), y + 2.1, Z(v), F(1, 0), null, true);
+      // テレビ（向かいの壁）・ミニバー・机と椅子
+      put('tvConsole', L(BU), y, Z(W - 0.15 - 0.27), F(0, -1), { s: [1.3, 1, 1] });
+      tvAt('cab' + num, L(BU), y + 1.55, Z(W - 0.15 - 0.06), F(0, -1), 1.7, L(BU), Z(5.6), 2.0, [4.6, L(BU), y + 2.5, Z(W - 1.9)]);
+      put('minibar', L(12.5), y, Z(W - 0.15 - 0.27), F(0, -1));
+      put('desk', L(14.6), y, Z(W - 0.15 - 0.42), F(0, -1));
+      put('diningChair', L(14.6), y, Z(W - 0.15 - 1.28), F(0, 1), { pal: chair });
+      put('tableLamp', L(15.2), y + 0.76, Z(W - 0.4), 0, { s: 0.8 }, true);
+      // 窓辺: ひじ掛け椅子と足のせ・小さな丸テーブルと鉢・床の灯り
+      put('armchair', L(14.3), y, Z(2.3), F(1, 0.45), { pal: chair });
+      put('ottoman', L(15.2), y, Z(2.75), F(1, 0.45), { pal: { velvet: chair.fabric } });
+      put('sideTable', L(14.0), y, Z(0.75), 0);
+      put('plantSmall', L(14.0), y + 0.56, Z(0.75), 1.0, null, true);
+      put('standLamp', L(15.4), y, Z(0.7), 0);
+      hang(L(12.0), Z(5.0), 1.3, 5.8);
+      spot('bed', 2, L(7.3), y, Z(2.0), 1.3);
+      R = null;
+    }
+
+    // ---- 船長室（右 +x の前。ブリッジのとなり） ----
+    function suite() {
+      const x0 = SUITE.x0, z0 = SUITE.z0, z1 = SUITE.z1, zb = SUITE.zb, d0 = SUITE.door[0], d1 = SUITE.door[1], DH = SUITE.dh;
+      // 後ろの壁（書斎の側。両開きの戸）・内側の壁（ブリッジの側）・前の壁（ブリッジの側、外板まで）
+      sbox(mb, 2, (x0 - 0.15 + d0) / 2, y, z0, d0 - x0 + 0.15, CE2 - y, 0.3, ROOM_IV, 1);
+      sbox(mb, 2, (d1 + CAB.x) / 2, y, z0, CAB.x - d1, CE2 - y, 0.3, ROOM_IV, 1);
+      mb.box((d0 + d1) / 2, (y + DH + CE2) / 2, z0, d1 - d0, CE2 - y - DH, 0.3, ROOM_IV, 1);
+      sbox(mb, 2, x0, y, (z0 + z1) / 2, 0.3, CE2 - y, z1 - z0 - 0.3, ROOM_IV, 1);
+      sectWall(mb, 1, z1, 0.3, x0 - 0.15, 99, ROOM_IV, 1, ROOM_IV, 1);
+      // 外から見える面: くるみの腰板と金の線、戸の枠、札、舵輪
+      const HW = 3.6, zp = z0 - 0.18, xp = x0 - 0.18;
+      mb.box((x0 - 0.21 + d0 - 0.1) / 2, y + HW / 2, zp, d0 - 0.1 - x0 + 0.21, HW, 0.06, WALNUT, 7);
+      mb.box((d1 + 0.1 + CAB.x) / 2, y + HW / 2, zp, CAB.x - d1 - 0.1, HW, 0.06, WALNUT, 7);
+      mb.box((x0 - 0.2 + CAB.x) / 2, y + HW + 0.03, z0 - 0.2, CAB.x - x0 + 0.2, 0.06, 0.1, GOLD, 9);
+      mb.box((x0 - 0.2 + CAB.x) / 2, y + 0.06, z0 - 0.2, CAB.x - x0 + 0.2, 0.12, 0.1, GOLD, 9);
+      mb.box(xp, y + HW / 2, (z0 + z1) / 2, 0.06, HW, z1 - z0 + 0.12, WALNUT, 7);
+      mb.box(x0 - 0.2, y + HW + 0.03, (z0 + z1) / 2, 0.1, 0.06, z1 - z0 + 0.12, GOLD, 9);
+      mb.box(x0 - 0.2, y + 0.06, (z0 + z1) / 2, 0.1, 0.12, z1 - z0 + 0.12, GOLD, 9);
+      for (const x of [d0 - 0.06, d1 + 0.06]) mb.box(x, y + (DH + 0.12) / 2, z0 - 0.21, 0.12, DH + 0.12, 0.12, GOLD, 9);
+      mb.box((d0 + d1) / 2, y + DH + 0.06, z0 - 0.21, d1 - d0 + 0.24, 0.12, 0.12, GOLD, 9);
+      mb.box((d0 + d1) / 2, y + DH + 0.5, z0 - 0.22, 1.4, 0.32, 0.04, GOLD, 9);
+      mb.box((d0 + d1) / 2, y + DH + 0.5, z0 - 0.245, 1.25, 0.2, 0.01, BLACK, 11);
+      for (const x of [d0 - 0.6, d1 + 0.6]) put('wallSconce', x, y + 2.4, z0 - 0.15, P, null, true);
+      for (const x of [d0 - 1.6, d1 + 1.6]) put('plantFig', x, y, z0 - 0.8, 0.4);
+      put('shipWheel', xp - 0.03, y + 2.0, 168, -P / 2, { s: 1.3 }, true);
+
+      const room = newRoom('suite', '船長室（スイート）', x0 + 0.15, 70, z0 + 0.15, z1 - 0.15);
+      const door = { x: (d0 + d1) / 2, z: z0, k: 0, kind: 1, w: d1 - d0, room: room };
+      room.doors.push(door); SK.cabDoors.push(door);
+      const rm = room.mb;
+      // 寝室との仕切り（戸口 x 29〜32.5）
+      sbox(rm, 2, (x0 + 29) / 2, y, zb, 29 - x0, CE2 - y, 0.3, ROOM_IV, 1);
+      rm.box(30.75, (y + 3.4 + CE2) / 2, zb, 3.5, CE2 - y - 3.4, 0.3, ROOM_IV, 1);
+      sectWall(rm, 1, zb, 0.3, 32.5, 99, ROOM_IV, 1, ROOM_IV, 1);
+      for (const x of [28.95, 32.55]) rm.box(x, y + 1.75, zb, 0.1, 3.5, 0.42, GOLD, 9);
+      rm.box(30.75, y + 3.45, zb, 3.7, 0.1, 0.42, GOLD, 9);
+      // 部屋の中の腰板（くるみ・高さ 3.6m）と金の線: 内側の壁・後ろの壁・仕切りの両面・前の壁
+      const wain = function (x, z, sx, sz) {
+        rm.box(x, y + 1.8, z, sx, 3.6, sz, WALNUT, 7);
+        rm.box(x, y + 3.63, z, sx + (sx < sz ? 0.03 : 0), 0.06, sz + (sz < sx ? 0.03 : 0), GOLD, 9);
+      };
+      wain(x0 + 0.17, (z0 + z1) / 2, 0.04, z1 - z0 - 0.3);
+      wain((x0 + 0.15 + d0) / 2, z0 + 0.17, d0 - x0 - 0.15, 0.04);
+      wain((d1 + CAB.x) / 2, z0 + 0.17, CAB.x - d1, 0.04);
+      const wxe = function (z) { return xIn(y + 3.65, z) - 0.05; };
+      for (const sz of [-1, 1]) {
+        wain((x0 + 0.15 + 29) / 2, zb + sz * 0.17, 29 - x0 - 0.15, 0.04);
+        wain((32.5 + wxe(zb)) / 2, zb + sz * 0.17, wxe(zb) - 32.5, 0.04);
+      }
+      wain((x0 + 0.15 + wxe(z1)) / 2, z1 - 0.17, wxe(z1) - x0 - 0.15, 0.04);
+      // 壁の高い所の大きな絵と、壁の灯り
+      put('artFrame', 28.6, y + 5.6, z0 + 0.2, 0, { s: [3.4, 2.6, 1], pal: ART, ao: 0.1 }, true);
+      put('artFrame', 40.0, y + 5.6, zb - 0.2, P, { s: [3.4, 2.6, 1], pal: ART, ao: 0.1 }, true);
+      put('artFrame', x0 + 0.2, y + 5.4, 186.4, P / 2, { s: [3.0, 2.4, 1], pal: ART, ao: 0.1 }, true);
+      for (const z of [170.0, 178.0]) put('wallSconce', x0 + 0.19, y + 2.6, z, P / 2, null, true);
+      for (const x of [38.0, 42.0]) put('wallSconce', x, y + 2.6, zb - 0.19, P, null, true);
+      // ---- 玄関（大理石の床・丸いテーブルと花・灯り）とバー（ワインの棚・カウンターとスツール） ----
+      rm.box((x0 + 0.15 + CAB.x) / 2, y + 0.01, (z0 + 0.15 + 167.5) / 2, CAB.x - x0 - 0.15, 0.02, 167.5 - z0 - 0.15, MARBLE, 24);
+      put('roundDining', 34, y, 166.2, 0, { s: [0.8, 1.05, 0.8] });
+      put('vaseFlowers', 34, y + 0.8, 166.2, 0.3, { s: 1.4 }, true);
+      hang(34, 166.2, 1.5, 5.2);
+      for (let i = 0; i < 2; i++) put('wineRack', 25.0 + i * 1.25, y, z0 + 0.15 + 0.21, 0);
+      put('island', 26.3, y, 165.0, 0);
+      put('espresso', 25.6, y + 0.92, 164.9, 0, { s: 0.9 }, true);
+      for (let i = 0; i < 3; i++) put('barStool', 25.4 + i * 0.9, y, 166.1, P);
+      put('shipWheel', x0 + 0.15, y + 2.4, 164.0, P / 2, { s: 1.1 }, true);
+      // ---- 居間: 暖炉とその上の大きなテレビ・チェスターフィールド・ひじ掛け椅子2つ・低いテーブル・敷物・灯り ----
+      put('fireplace', x0 + 0.21, y, 174, P / 2, { s: 1.3 });
+      tvAt('suite', x0 + 0.25, y + 2.75, 174, P / 2, 1.9, 30.0, 174, 2.2, [5.6, x0 + 2.6, y + 2.95, 174]);
+      put('rug', 28.6, y, 174, P / 2, { s: [2.0, 1, 2.4], pal: { fabric: [0.82, 0.76, 0.64, 10], fabric2: [0.10, 0.16, 0.34, 10], pillow: [0.80, 0.62, 0.32, 10] } }, true);
+      put('chesterfield', 31.2, y, 174, -P / 2);
+      for (const s of [-1, 1]) {
+        put('armchair', 28.2, y, 174 + s * 3.0, s < 0 ? 0 : P, { pal: { fabric: [0.10, 0.16, 0.34, 10] } });
+        put('sideTable', 31.4, y, 174 + s * 1.55, 0);
+        put('tableLamp', 31.4, y + 0.57, 174 + s * 1.55, 0, null, true);
+      }
+      put('coffeeTable', 28.3, y, 174, P / 2);
+      put('standLamp', 25.0, y, 170.6, 0);
+      put('plantPalm', 25.2, y, 178.6, 0.7, { s: 1.2 });
+      hang(29.0, 174, 2.2, 5.0);
+      // グランドピアノ（窓ぎわ。鍵盤は居間の側）
+      put('piano', 44.0, y, 168.6, -P / 2);
+      // 食卓（4人）と灯り
+      put('roundDining', 38.5, y, 176.2, 0);
+      for (let i = 0; i < 4; i++) { const a = i / 4 * 2 * P + P / 4; put('diningChair', 38.5 + Math.sin(a) * 1.05, y, 176.2 + Math.cos(a) * 1.05, a + P, { pal: { fabric: [0.10, 0.16, 0.34, 10] } }); }
+      hang(38.5, 176.2, 1.2, 5.0);
+      // 船長の机（窓を背に）・地球儀・望遠鏡・船の模型・本棚
+      put('execDesk', 48.0, y, 175.0, -P / 2);
+      put('officeChair', 49.15, y, 175.0, -P / 2);
+      put('globe', 50.6, y, 178.3, 0.5);
+      put('telescope', 51.2, y, 171.6, P / 2 + 0.3);
+      put('shipModel', 45.2, y, 179.2, 0.3);
+      for (let i = 0; i < 3; i++) put('bookshelf', 35.0 + i * 1.2, y, zb - 0.15 - 0.19, P, { s: [1, 1.4, 1] });
+      // 寝室の戸口の両わきのカーテン（居間の側）
+      for (const x of [28.2, 33.3]) put('curtain', x, y, zb - 0.15, P, { s: [0.8, 1.27, 1], pal: { fabric: [0.10, 0.16, 0.34, 10] } }, true);
+      // ---- 寝室: 大きなベッド（頭は前の壁）・ナイトテーブル・足もとの長椅子・壁のテレビ・鏡台・衣装だんす・窓辺の寝椅子・敷物 ----
+      const bx = 27.4, bz = z1 - 0.15 - 1.42, bpal = { fabric: [0.82, 0.78, 0.70, 10], fabric2: [0.10, 0.16, 0.34, 10], pillow: [0.80, 0.62, 0.32, 10] };
+      put('rug', bx, y, bz - 2.6, 0, { s: [2.0, 1, 2.0], pal: bpal }, true);
+      put('bed', bx, y, bz, P, { s: 1.15, pal: bpal });
+      for (const s of [-1, 1]) {
+        put('nightstand', bx + s * 1.95, y, z1 - 0.15 - 0.25, P);
+        put('tableLamp', bx + s * 1.95, y + 0.64, z1 - 0.15 - 0.25, 0, null, true);
+      }
+      put('artFrame', bx, y + 2.9, z1 - 0.19, P, { s: [2.6, 1.6, 1], pal: ART, ao: 0.1 }, true);
+      put('bedBench', bx, y, bz - 1.42 - 0.3, P, { s: 1.15, pal: bpal });
+      put('tvConsole', 26.6, y, zb + 0.15 + 0.27, 0, { s: [1.25, 1, 1] });
+      tvAt('suiteBed', 26.6, y + 1.75, zb + 0.15 + 0.1, 0, 2.0, bx, bz - 3.2, 1.4, [5.4, bx + 0.2, y + 2.75, zb + 3.3]);
+      put('dresser', 36.6, y, zb + 0.15 + 0.27, 0);
+      for (let i = 0; i < 2; i++) put('wardrobe', x0 + 0.15 + 0.36, y, 183.0 + i * 2.06, P / 2, { s: [1, 1.2, 1] });
+      put('chaise', 42.4, y, 182.6, P / 2 + 0.5, { pal: { linen: [0.82, 0.78, 0.70, 10] } });
+      put('sideTable', 41.6, y, 181.0, 0);
+      put('plantSmall', 41.6, y + 0.56, 181.0, 0.4, null, true);
+      put('standLamp', 34.4, y, 181.0, 0);
+      put('plantPalm', 33.2, y, 189.4, 2.0, { s: 1.0 });
+      hang(bx, bz - 2.4, 1.8, 5.0);
+      spot('bed', 2, 30.4, y, bz - 0.2, 1.2);
+      // 浴室（窓辺）: 大理石の床・置き型の浴槽・2つの鉢の洗面台・シャワー・トイレの小部屋
+      rm.box(43.5, y + 0.01, 189.2, 10, 0.02, 9.3, MARBLE, 24);
+      jacuzzi(rm, 45.2, 188.2);
+      hang(45.2, 188.2, 1.5, 4.8);
+      put('vanity', 40.4, y, z1 - 0.15 - 0.3, P);
+      const sh = put('shower', 44.3, y, z1 - 0.15 - 0.475, P);
+      showerGlass(sh, P);
+      put('plantPalm', 47.6, y, 184.6, 1.2);
+      sbox(rm, 2, 34.08, y, 192.3, 0.15, 2.8, 3.1, MARBLE, 24);
+      sbox(rm, 2, 37.43, y, 192.3, 0.15, 2.8, 3.1, MARBLE, 24);
+      sbox(rm, 2, 34.6, y, 190.68, 1.2, 2.8, 0.15, MARBLE, 24);
+      sbox(rm, 2, 37.0, y, 190.68, 1.0, 2.8, 0.15, MARBLE, 24);
+      rm.box(35.85, y + 2.55, 190.68, 1.3, 0.5, 0.15, MARBLE, 24);
+      rm.box(35.75, y + 2.86, 192.25, 3.5, 0.12, 3.3, CEIL, 13);
+      put('toilet', 35.85, y, z1 - 0.15 - 0.3, P);
+      R = null;
+    }
+
+    for (let sd = -1; sd <= 1; sd += 2) {
+      for (let k = 0; k <= CAB.n; k++) sectWall(mb, sd, CAB.z0 + k * CAB.w, 0.3, CAB.x, 99, ROOM_IV, 1, ROOM_IV, 1);
+      for (let k = 0; k < CAB.n; k++) cabin(sd, k);
+      // 個室の列の両はしの壁ぎわの灯り
+      put('wallSconce', sd * (CAB.x - 0.06), y + 2.3, CAB.z0 - 0.6, sd > 0 ? -P / 2 : P / 2, null, true);
+    }
+    suite();
+  }
+  // 戸と部屋の形（buildCabins の後に SK.build から）
+  const DOOR_GEO = {};
+  function roomMeshes(root, mats) {
+    SK.rooms.forEach(function (r) {
+      const g = new THREE.Group();
+      if (r.mb.p.length) g.add(new THREE.Mesh(r.mb.build(), mats.main));
+      if (r.fb && r.fb.count()) g.add(new THREE.Mesh(r.fb.build(), mats.main));
+      g.visible = false;
+      root.add(g); r.grp = g; r.mb = null; r.fb = null;
+    });
+    // 引き戸（くるみの板・金の線と取っ手）。個室: 壁の中へ -z に引き込む。船長室: 両開き（x の向き）
+    const leaf = function (w, h, axis) {
+      const m = new MB(), T = 0.08, bx = function (a, yy, b, sa, sy, sb, c, s) { if (axis === 'z') m.box(b, yy, a, sb, sy, sa, c, s); else m.box(a, yy, b, sa, sy, sb, c, s); };
+      bx(0, 0, 0, w, h, T, WALNUT, 7);
+      for (const sdf of [-1, 1]) {
+        const o = sdf * (T / 2 + 0.004);
+        bx(0, h / 2 - 0.25, o, w - 0.3, 0.03, 0.008, GOLD, 9);
+        bx(0, -h / 2 + 0.25, o, w - 0.3, 0.03, 0.008, GOLD, 9);
+        bx(-w / 2 + 0.15, 0, o, 0.03, h - 0.5, 0.008, GOLD, 9);
+        bx(w / 2 - 0.15, 0, o, 0.03, h - 0.5, 0.008, GOLD, 9);
+        bx(w / 2 - 0.28, -0.3, sdf * (T / 2 + 0.03), 0.04, 0.7, 0.04, GOLD, 9);
+      }
+      return m.build();
+    };
+    DOOR_GEO.cab = leaf(CAB.door[1] - CAB.door[0], CAB.dh, 'z');
+    DOOR_GEO.suite = leaf((SUITE.door[1] - SUITE.door[0]) / 2, SUITE.dh, 'x');
+    const nc = SK.cabDoors.filter(function (d) { return d.kind === 0; }).length;
+    SK.doorMesh = [new THREE.InstancedMesh(DOOR_GEO.cab, mats.main, nc), new THREE.InstancedMesh(DOOR_GEO.suite, mats.main, 2)];
+    SK.doorMesh.forEach(function (m) { m.frustumCulled = false; root.add(m); });
+    let ic = 0;
+    SK.cabDoors.forEach(function (d) { d.idx = d.kind === 0 ? ic++ : 0; setDoorLeaf(d); });
+    SK.doorMesh.forEach(function (m) { m.instanceMatrix.needsUpdate = true; });
+  }
+  const _dm = new THREE.Matrix4();
+  function setDoorLeaf(d) {
+    const e = d.k * d.k * (3 - 2 * d.k);
+    if (d.kind === 0) {
+      _dm.makeTranslation(d.x, FL2 + CAB.dh / 2, d.z - e * d.w);
+      SK.doorMesh[0].setMatrixAt(d.idx, _dm);
+    } else {
+      const hw = d.w / 4;
+      _dm.makeTranslation(d.x - hw - e * d.w / 2, FL2 + SUITE.dh / 2, d.z);
+      SK.doorMesh[1].setMatrixAt(0, _dm);
+      _dm.makeRotationY(Math.PI).setPosition(d.x + hw + e * d.w / 2, FL2 + SUITE.dh / 2, d.z);
+      SK.doorMesh[1].setMatrixAt(1, _dm);
+    }
+  }
+  // 戸は人（カメラ）が近づくと開く。部屋の中の物は、部屋の中にいるか、戸が開いているか、船の外の近くからだけ描く
+  function updateRooms(dt) {
+    if (!SK.doorMesh) return;
+    const c = SU.camL.value, on2 = c.y > FL2 - 0.3 && c.y < CE2 + 0.3, out = !insideShip(c.x, c.y, c.z);
+    let moved = false;
+    SK.cabDoors.forEach(function (d) {
+      const near = on2 && Math.abs(c.x - d.x) < (d.kind ? 4.2 : 3.4) && Math.abs(c.z - d.z) < (d.kind ? 3.4 : 4.2);
+      const k = clamp(d.k + (near ? 2.6 : -1.3) * dt, 0, 1);
+      if (k !== d.k) { d.k = k; setDoorLeaf(d); moved = true; }
+    });
+    if (moved) SK.doorMesh.forEach(function (m) { m.instanceMatrix.needsUpdate = true; });
+    SK.rooms.forEach(function (r) {
+      let vis = on2 && c.x > r.x0 - 0.3 && c.x < r.x1 + 0.3 && c.z > r.z0 - 0.3 && c.z < r.z1 + 0.3;
+      if (!vis && on2) for (let i = 0; i < r.doors.length; i++) if (r.doors[i].k > 0.004) vis = true;
+      if (!vis && out) vis = Math.hypot(c.x - r.cx, c.y - 15, c.z - r.cz) < 260;
+      r.grp.visible = vis;
+    });
+  }
+  // 足もとの点 p（船の座標）がどの部屋の中か（なければ null）
+  SK.roomAt = function (p) {
+    if (p[1] < FL2 - 1 || p[1] > CE2) return null;
+    for (let i = 0; i < SK.rooms.length; i++) { const r = SK.rooms[i]; if (p[0] > r.x0 && p[0] < r.x1 && p[2] > r.z0 && p[2] < r.z1) return r; }
+    return null;
+  };
 
   // ---- 外の部品: エンジン（流線形の筒と噴射口）・それを支える腕・アンテナ・航行灯 ----
   function buildExterior(ext, eng) {
@@ -1851,6 +2295,7 @@ ${lampGL}
     buildDeck1Props(inn, glass, holo);
     buildDeck2Props(inn, glass, holo);
     buildExtras(inn);
+    buildCabins(inn, glass);
 
     const mesh = function (geo, m, order) { const o = new THREE.Mesh(geo, m); o.renderOrder = order || 0; root.add(o); return o; };
     SK.meshes = {
@@ -1867,10 +2312,12 @@ ${lampGL}
       eng: mesh(eng.build(), mats.eng),
     };
     if (FB) SK.meshes.furn = mesh(FB.build(), mats.main);
+    roomMeshes(root, mats);
     // テレビの画面（動画。js/tv.js）。船といっしょに動く
     if (COL.addTV) SK.tvList.forEach(function (t) {
       const a = t.a, off = 0.003;
-      COL.addTV(root, t.id, a[3], a[4], [a[0] + Math.sin(t.ny) * off, a[1], a[2] + Math.cos(t.ny) * off], t.ny, null);
+      const h = t.holo;
+      COL.addTV(root, t.id, a[3], a[4], [a[0] + Math.sin(t.ny) * off, a[1], a[2] + Math.cos(t.ny) * off], t.ny, null, h ? { w: h[0], h: h[0] * 9 / 16, pos: [h[1], h[2], h[3]] } : null);
     });
     // 自動ドア（左右に開く2枚のガラスの戸。金の枠）
     const dmb = new MB(), dgl = new MB(), DH = DOOR_TOP - FL1;
@@ -2171,6 +2618,7 @@ ${lampGL}
   // ---- 毎フレーム: 球の中の生き物（カメラが船の中か近いときだけ）とホログラム ----
   SK.update = function (dt, t, near1, shipM) {
     updateHolos(t);
+    updateRooms(dt);
     if (near1) { updateFish(t); updateJelly(dt, t); }
     fish.sp.forEach(function (sp) { sp.mesh.visible = near1; });
     SK.near.forEach(function (m) { m.visible = near1; });

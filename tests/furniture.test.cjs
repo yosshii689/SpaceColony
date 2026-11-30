@@ -31,7 +31,7 @@ names.forEach(function (n) {
 ok('どの形も正しく読める', bad.length === 0, bad.join(', '));
 
 // 床に置く物は床（y = 0）から立っている。天井から下げる物と壁に掛ける物は除く
-const hang = { pendant: 1, chandelierS: 1, tv: 1, artFrame: 1, computer: 1, espresso: 1, plantSmall: 1, vaseFlowers: 1, vanity: 1 };   // vanity: 壁に付ける浮いた洗面台
+const hang = { pendant: 1, chandelierS: 1, tv: 1, artFrame: 1, computer: 1, espresso: 1, plantSmall: 1, vaseFlowers: 1, vanity: 1, wallSconce: 1, shipWheel: 1 };   // vanity: 壁に付ける浮いた洗面台、wallSconce・shipWheel: 壁に掛ける
 const floating = names.filter(function (n) { const b = window.COL_FURN_DATA[n].b; return !hang[n] && Math.abs(b[1]) > 0.025; });
 ok('床に置く物は床から立つ', floating.length === 0, floating.join(', '));
 
