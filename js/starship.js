@@ -19,7 +19,7 @@
   const DOCK_P = [DOCK_R0 * Math.cos(DOCK_TH), DOCK_R0 * Math.sin(DOCK_TH), DOCK_Z];
   const DOCK_Y = [-Math.cos(DOCK_TH), -Math.sin(DOCK_TH), 0], DOCK_Zv = [0, 0, -1], DOCK_X = V.cross(DOCK_Y, DOCK_Zv);
   const AXIS_P = [0, 0, DOCK_Z], OUT_P = [0, 0, -1900], ARRIVE_P = [0, 0, -2700];
-  const BOARD_L = [0, 11, -140];                // 乗り場（船の座標。ガラスの球のすぐ後ろ）
+  const BOARD_L = [0, SK.SYC, SK.Z_STERN - 8];   // 乗り場（船の座標。ガラスの球のすぐ後ろ）
   const HANGAR_L = [0, 6, SK.Z_BOW + 70];       // 採掘艇の出入り口（船の座標。船首の前。追いかけるカメラが船の中に入らない距離）
   const qFrom = function (X, Y, Z) {
     const m = new THREE.Matrix4().makeBasis(new THREE.Vector3(X[0], X[1], X[2]), new THREE.Vector3(Y[0], Y[1], Y[2]), new THREE.Vector3(Z[0], Z[1], Z[2]));
@@ -57,34 +57,12 @@
   SK.toWorld = toW; SK.toLocal = toL;
 
   // ---- 船体の外側にはめり込まない（船の座標 lp を外へ押し出す。m: 余裕）。押したら true ----
-  //  本体（卵形の柱）、ガラスの球（楕円体）、両わきのエンジン（円柱）
-  function hullPush(lp, m) {
-    const x = lp[0], y = lp[1], z = lp[2], B = SK.BODY;
-    if (y > B.y0 - m && y < B.y1 + m && SK.eggVal(x, z, -m) < 1) {
-      let lo = 1, hi = 3;
-      const dz = z - B.zc;
-      for (let it = 0; it < 20; it++) { const s = (lo + hi) / 2; if (SK.eggVal(x * s, B.zc + dz * s, -m) < 1) lo = s; else hi = s; }
-      const side = Math.hypot(x, dz) * (hi - 1), up = B.y1 + m - y, dn = y - (B.y0 - m);
-      if (side <= up && side <= dn) { lp[0] = x * hi; lp[2] = B.zc + dz * hi; }
-      else if (up <= dn) lp[1] = B.y1 + m; else lp[1] = B.y0 - m;
-      return true;
-    }
-    const dv = SK.domeVal(x, y, z, -m);
-    if (dv < 1) {
-      const s = 1 / Math.sqrt(Math.max(dv, 1e-6));
-      lp[0] = x * s; lp[1] = SK.SYC + (y - SK.SYC) * s; lp[2] = SK.SZC + (z - SK.SZC) * s;
-      return true;
-    }
-    for (let sd = -1; sd <= 1; sd += 2) {
-      const ex = x - sd * 78, ey = y - (SK.BY + 4), rr = Math.hypot(ex, ey);
-      if (z > 46 - m && z < 165 + m && rr < 10 + m) { const k = (10 + m) / Math.max(rr, 1e-3); lp[0] = sd * 78 + ex * k; lp[1] = SK.BY + 4 + ey * k; return true; }
-    }
-    return false;
-  }
+  //  ガラスの球と本体をつないだ殻と、両わきのエンジン（形は js/ship_build.js）
+  const hullPush = function (lp, m) { return SK.hullPush(lp, m); };
   // ドックの中のプレイヤーや採掘船（ワールド座標 pos）を、停泊中の船体から押し出す
   COL.shipPushOut = function (pos, m) {
     if (COL.aboard || S.region !== 0 || !root) return false;
-    if (V.len(V.sub(pos, S.P)) > 330) return false;
+    if (V.len(V.sub(pos, S.P)) > 420) return false;
     const lp = toL(pos);
     if (!hullPush(lp, m || 1)) return false;
     const w = toW(lp);
@@ -290,13 +268,17 @@
   COL.shipRenderScene = function (main) { return S.region !== 0 ? SS.scene : main; };
 
   // ================= 船の中を歩く・泳ぐ・飛ぶ =================
-  //  場所: 0 = ガラスの球（海とビーチ）, 1 = 本体の1階, 2 = 本体の2階。本体の平面の中なら本体（高さで階を決める）
-  const inBodyXZ = function (x, z) { return SK.eggVal(x, z, 0) < 1; };
-  const zoneOf = function (p) { return !inBodyXZ(p[0], p[2]) ? 0 : p[1] > SK.FL2 - 1 ? 2 : 1; };
-  const ZONE_NAME = ['ガラスの球（海とビーチ）', '1階（ラウンジ・客室・格納庫）', '2階（ブリッジ・展望ラウンジ）'];
-  const ceilOf = function (z, p) { return z === 0 ? SK.shellHigh(p[0], p[2]) : z === 1 ? SK.CE1 : SK.CE2; };
+  //  場所: 0 = ガラスの球（海とビーチ）, 1 = 本体の1階, 2 = 本体の2階。後ろの壁（z = DOOR_Z）より前なら本体（高さで階を決める）
+  const zoneOf = function (p) { return p[2] < SK.DOOR_Z ? 0 : p[1] > SK.FL2 - 1 ? 2 : 1; };
+  const ZONE_NAME = ['ガラスの球（海とビーチ）', '1階（大広間・ラウンジ・客室・格納庫）', '2階（回廊・ダイニング・ブリッジ）'];
+  // 天井: 球は殻、1階は天井（吹き抜けは2階の天井）、2階は天井か、ブリッジの前の低い屋根
+  const ceilOf = function (z, p) {
+    if (z === 0) return SK.shellHigh(p[0], p[2]);
+    if (z === 1) return SK.holeAt(p[0], p[2]) ? SK.CE2 : SK.CE1;
+    return Math.min(SK.CE2, SK.deckTop(p[2]));
+  };
   function groundAt(p, zone) {
-    let g = zone === 0 ? SK.floorY(p[0], p[2]) : zone === 1 ? SK.FL1 : SK.FL2;
+    let g = zone === 0 ? SK.floorY(p[0], p[2]) : zone === 1 ? SK.FL1 : (SK.holeAt(p[0], p[2]) ? SK.FL1 : SK.FL2);
     const L = SK.solids[zone];
     for (let k = 0; k < L.length; k++) {
       const s = L[k];
@@ -309,31 +291,36 @@
   const doorPass = function (p) { return S.doorK > 0.7 && Math.abs(p[0]) < DOOR_HW && p[1] < SK.DOOR_TOP - 1.85 + 0.3; };
   // 壁・家具から押し出す。solidsOn: false なら家具は無視（飛んでいるとき）
   function pushOutLocal(p, solidsOn) {
-    const zone = zoneOf(p);
+    const zone = zoneOf(p), IZ = SK.IN_Z + 0.4, BZ = SK.DOOR_Z - 0.4;
     if (zone === 0) {
       // 球の中: その高さでの楕円の中へ戻す
       const yc = clamp(p[1] + 0.9, SK.SYC - SK.SB + 1, SK.SYC + SK.SB - 1), k = Math.sqrt(Math.max(0.01, 1 - Math.pow((yc - SK.SYC) / SK.SB, 2)));
       const ax = Math.max(1, SK.SA * k - 0.7), cz = Math.max(1, SK.SC * k - 0.7), dz = p[2] - SK.SZC, r = Math.hypot(p[0] / ax, dz / cz);
       if (r > 1) { p[0] /= r; p[2] = SK.SZC + dz / r; }
       if (p[1] < SK.shellLow(p[0], p[2])) p[1] = SK.shellLow(p[0], p[2]);
+      // 後ろの壁: ドアのすき間だけ通れる
+      if (p[2] > BZ && !doorPass(p)) p[2] = BZ;
+      if (p[2] > BZ && Math.abs(p[0]) > DOOR_HW - 0.35) p[0] = Math.sign(p[0]) * (DOOR_HW - 0.35);
     } else {
-      // 本体の中: 内の壁より内側へ。後ろの壁はドアのすき間だけ通れる
-      const corridor = zone === 1 && doorPass(p) && p[2] < SK.DOOR_Z + 4;
-      if (!corridor && SK.eggVal(p[0], p[2], SK.BODY.inset + 0.5) > 1) {
-        let lo = 0.5, hi = 1;
-        const dz = p[2] - SK.BODY.zc;
-        for (let it = 0; it < 18; it++) { const m = (lo + hi) / 2; if (SK.eggVal(p[0] * m, SK.BODY.zc + dz * m, SK.BODY.inset + 0.5) < 1) lo = m; else hi = m; }
-        p[0] *= lo; p[2] = SK.BODY.zc + dz * lo;
+      // 本体の中: 外板の内側の壁より内側、後ろの壁より前（ドアのすき間は通れる）、前の端より後ろ
+      const d = zone, zEnd = (d === 1 ? SK.Z1_END : SK.Z2_END) - 0.4;
+      if (p[2] < IZ) {
+        if (doorPass(p)) { if (Math.abs(p[0]) > DOOR_HW - 0.35) p[0] = Math.sign(p[0]) * (DOOR_HW - 0.35); }
+        else p[2] = IZ;
       }
-      if (corridor && Math.abs(p[0]) > DOOR_HW - 0.35) p[0] = Math.sign(p[0]) * (DOOR_HW - 0.35);
+      if (p[2] > zEnd) p[2] = zEnd;
+      for (let it = 0; it < 3; it++) {
+        const hw = SK.deckHalf(d, clamp(p[2], SK.IN_Z, zEnd)) - 0.45;
+        if (p[2] < IZ) break;
+        if (hw < 0.3) { p[2] -= 0.5; continue; }
+        if (Math.abs(p[0]) > hw) p[0] = Math.sign(p[0]) * hw;
+        break;
+      }
     }
-    // 球から本体へは、ドアのすき間からしか入れない
-    if (zone === 0 && p[2] > SK.bodyRearZ(p[0]) - 0.4 && Math.abs(p[0]) < SK.BODY.a && p[1] < SK.BODY.y1 && !doorPass(p)) p[2] = SK.bodyRearZ(p[0]) - 0.4;
-    if (zone === 0 && doorPass(p) && p[2] > SK.bodyRearZ(p[0]) - 0.4 && Math.abs(p[0]) > DOOR_HW - 0.35) p[0] = Math.sign(p[0]) * (DOOR_HW - 0.35);
     // 閉じている戸
-    if (S.doorK < 0.7 && Math.abs(p[0]) < 3.6 && p[1] < SK.DOOR_TOP && Math.abs(p[2] - SK.DOOR_PZ) < 0.5) p[2] = p[2] < SK.DOOR_PZ ? SK.DOOR_PZ - 0.5 : SK.DOOR_PZ + 0.5;
+    if (S.doorK < 0.7 && Math.abs(p[0]) < 3.6 && p[1] < SK.DOOR_TOP && Math.abs(p[2] - SK.DOOR_PZ) < 0.8) p[2] = p[2] < SK.DOOR_PZ ? SK.DOOR_PZ - 0.8 : SK.DOOR_PZ + 0.8;
     if (!solidsOn) return;
-    const feet = p[1], head = feet + 1.8, R = 0.35, L = SK.solids[zone];
+    const feet = p[1], head = feet + 1.8, R = 0.35, L = SK.solids[zoneOf(p)];
     for (let k = 0; k < L.length; k++) {
       const s = L[k];
       if (s.y1 <= feet + 0.6 || s.y0 >= head) continue;
@@ -363,7 +350,7 @@
         pushOutLocal(q, false);
         const z = zoneOf(q);
         if (z === 0) q[1] = Math.max(q[1], SK.floorY(q[0], q[2]));
-        else q[1] = clamp(q[1], SK.FL1, SK.CE2 - 1.9);
+        else q[1] = clamp(q[1], z === 2 && !SK.holeAt(q[0], q[2]) ? SK.FL2 : SK.FL1, SK.CE2 - 1.9);
         q[1] = Math.min(q[1], ceilOf(z, q) - 1.9);
       }
       W.p = q;
@@ -437,10 +424,15 @@
       if (s.deck === 1) {
         const canLeave = S.docked && !busy && S.region === 0;
         if (use) goDeck(2); else if (alt && canLeave) leaveShip(COL.player);
-        return 'エレベーター　E: 2階（ブリッジ・展望ラウンジ）へ' + (canLeave ? '　／　Q: 下船する（宇宙港ドックへ）' : '');
+        return 'エレベーター　E: 2階（回廊・ダイニング・ブリッジ）へ' + (canLeave ? '　／　Q: 下船する（宇宙港ドックへ）' : '');
       }
       if (use || alt) goDeck(1);
-      return 'エレベーター　E: 1階（ラウンジ・客室・格納庫）へ　／　海とビーチへは 1階の後ろの自動ドアから';
+      return 'エレベーター　E: 1階（大広間・ラウンジ・客室・格納庫）へ　／　海とビーチへは 1階の後ろの自動ドアから（大階段でも下りられます）';
+    }
+    if (s.id === 'tv') {
+      const on = COL.tvOn(s.tv);
+      if (use) COL.setTV(s.tv, !on);
+      return (s.tv === 'ship' ? 'シアター' : 'テレビ') + '　E: ' + (on !== !!use ? '消す' : 'つける');
     }
     if (s.id === 'bed') {
       if (use || alt) sleep(use ? 7 : 18);
@@ -495,7 +487,7 @@
       const md = document.getElementById('markDock'); if (md) md.style.display = 'none';
       if (p) { p.vel = [0, 0, 0]; }
       recordShip();
-      COL.toast('アクアリス号にようこそ\nビーチの奥の自動ドアから本体の1階へ。エレベーターで2階のブリッジへ行けます', 6);
+      COL.toast('アクアリス号にようこそ\nビーチの奥の自動ドアから吹き抜けの大広間へ。大階段かエレベーターで2階（ダイニング・ブリッジ）へ行けます', 6);
     }, 300);
   }
   function leaveShip(p, silent) {
@@ -537,7 +529,7 @@
     if (sign) {
       sign.visible = !owned && inDock;
       if (sign.visible) {
-        const sp = toW([0, 62, -140]);
+        const sp = toW([0, SK.SYC + 48, SK.Z_STERN - 6]);
         sign.position.set(sp[0], sp[1], sp[2]);
         sign.quaternion.copy(camera.quaternion);
       }
@@ -570,7 +562,7 @@
   function standHelm() {
     S.mode = 'walk';
     hudEl.style.display = 'none';
-    S.w.p = [0, SK.FL2 + 0.02, 193.5]; S.w.v = [0, 0, 0]; S.w.yaw = 0; S.w.pitch = 0; S.w.fly = false;
+    S.w.p = SK.HELM_STAND.slice(); S.w.v = [0, 0, 0]; S.w.yaw = 0; S.w.pitch = 0; S.w.fly = false;
   }
   function setPose(P, q) { S.P = P.slice(); S.q.copy(q); updateMatrix(); }
   function startUndock(then) {
@@ -709,7 +701,7 @@
     hudEl.style.display = 'none';
     hideMarks();
     S.mode = 'walk'; S.foot = null;
-    S.w.p = [0, SK.FL1 + 0.02, 189]; S.w.v = [0, 0, 0]; S.w.yaw = 0; S.w.pitch = 0; S.w.fly = false;
+    S.w.p = SK.CRAFT_STAND.slice(); S.w.v = [0, 0, 0]; S.w.yaw = 0; S.w.pitch = 0; S.w.fly = false;
     S.craft = null;
     if (lostMsg) { COL.toast(lostMsg, 7); return; }
     const before = COL.holdCount(S.hold), lost = COL.holdMove(C.cargo, S.hold);
@@ -1062,7 +1054,7 @@
     if (inDock) U.envAmbC.value.setRGB(0.42, 0.44, 0.50); else U.envAmbC.value.setRGB(L.amb[0] * 1.4, L.amb[1] * 1.4, L.amb[2] * 1.4);
     // 1階の空の照明（コロニーと同じ時刻。6時に昇り 18時に沈む）
     const h = COL.clock, phi = Math.PI * (h - 6) / 12, elev = Math.sin(phi);
-    const sd = V.norm([Math.cos(phi) * 0.9, elev, 0.35]);
+    const sd = V.norm([Math.cos(phi) * 0.9, elev, -0.35]);
     U.skySunL.value.set(sd[0], sd[1], sd[2]);
     const day = smooth(-0.05, 0.25, elev);
     U.dayK.value = day;
@@ -1070,10 +1062,10 @@
     U.skySunC.value.setRGB((1.0) * sk, (0.55 + 0.42 * warm) * sk, (0.30 + 0.60 * warm) * sk);
     U.skyAmbC.value.setRGB(0.05 + 0.45 * day, 0.07 + 0.49 * day, 0.13 + 0.55 * day);
     U.wfogC.value.setRGB(0.05, 0.32, 0.42).multiplyScalar(0.18 + 0.82 * day);
-    // カメラが1階にいるか、水の中か
-    const inDome = SK.domeVal(cl[0], cl[1], cl[2], 0) < 1 && !(SK.eggVal(cl[0], cl[2], 0) < 1 && cl[1] < SK.BODY.y1);
-    U.inDomeK.value = inDome ? 1 : 0;
-    U.wmode.value = inDome ? (cl[1] < 0 && SK.floorY(cl[0], cl[2]) < 0 ? 2 : 1) : 0;
+    // カメラが船の中（ガラスの球か本体の部屋）にいるか、水の中か
+    const inside = SK.insideShip(cl[0], cl[1], cl[2]);
+    U.inDomeK.value = inside ? 1 : 0;
+    U.wmode.value = inside ? (cl[2] < SK.DOOR_Z && cl[1] < 0 && SK.floorY(cl[0], cl[2]) < 0 ? 2 : 1) : 0;
     U.engineK.value = S.auto ? 0.8 : clamp(V.len(S.vel) / 120, 0.15, 1);
     const dist = V.len(V.sub(cam, S.P));
     root.visible = (S.region !== 0 || COL.aboard || (dist < 9000 && cam[2] < 200)) && dist < 90000;      // コロニーの中からと、惑星へ降りて遠く離れたときは描かない
@@ -1087,7 +1079,7 @@
   // ================= 保存 =================
   function recordShip() {
     if (!COL.aboard) { COL.save.shipAt = null; return; }
-    const w = S.mode === 'craft' || S.mode === 'foot' ? [0, SK.FL1 + 0.02, 189] : S.mode === 'helm' ? [0, SK.FL2 + 0.02, 193.5] : S.w.p.slice();
+    const w = S.mode === 'craft' || S.mode === 'foot' ? SK.CRAFT_STAND.slice() : S.mode === 'helm' ? SK.HELM_STAND.slice() : S.w.p.slice();
     const docked = S.docked || (S.auto && S.auto.kind === 'dock');
     COL.save.shipAt = { region: S.auto && S.auto.kind === 'warp' ? S.auto.to : S.region, docked: !!docked && S.region === 0, w: w, yaw: S.w.yaw, pitch: S.w.pitch,
                         P: S.P.slice(), q: [S.q.x, S.q.y, S.q.z, S.q.w], seed: S.seed };

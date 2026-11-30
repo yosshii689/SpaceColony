@@ -16,7 +16,7 @@
   let Kit = null, sceneRef = null, Y0 = 0, TH0 = 0, E = null, UP = null, O = null;
   let signGrp = null, built = false;
   const lampU = { lampA: { value: new THREE.Vector4() }, lampB: { value: new THREE.Vector4() }, lampC: { value: new THREE.Vector4() } };
-  const switches = [], beds = [];
+  const switches = [], beds = [], tvs = [];
 
   function syncLamps() {
     const l = COL.save.lamps;
@@ -31,10 +31,14 @@
     varying vec3 vWorld, vLocal, vN, vNL, vCol;
     varying vec4 vParm;
     void main() {
-      vec3 sc = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
-      vec4 lp = instanceMatrix * vec4(position, 1.0);
+      mat4 im = mat4(1.0);
+      #ifdef USE_INSTANCING
+        im = instanceMatrix;
+      #endif
+      vec3 sc = vec3(length(im[0].xyz), length(im[1].xyz), length(im[2].xyz));
+      vec4 lp = im * vec4(position, 1.0);
       vLocal = lp.xyz;
-      vNL = normalize(mat3(instanceMatrix) * (normal / (sc * sc)));
+      vNL = normalize(mat3(im) * (normal / (sc * sc)));
       vec4 wp = modelMatrix * lp;
       vWorld = wp.xyz;
       vN = normalize(mat3(modelMatrix) * vNL);
@@ -42,12 +46,15 @@
       #ifdef USE_INSTANCING_COLOR
         vCol = instanceColor;
       #endif
+      #ifdef USE_COLOR
+        vCol = color;
+      #endif
       vParm = iparm;
       vec4 mvPosition = viewMatrix * wp;
       gl_Position = projectionMatrix * mvPosition;` + GL.VS_TAIL + `
     }`;
   // 模様: 0 無地 / 1 床と天井（上面は部屋に合わせて板張り・タイル・石） / 2 タイル / 3 照明（その部屋の明かりで光る） / 4 いつも光る / 5 本棚
-  const FS = GL.FS_HEAD + GL.COMMON + GL.NOISE2 + GL.SHADOW + `
+  const FS = GL.FS_HEAD + GL.COMMON + GL.NOISE2 + GL.SHADOW + COL.FURN.GLSL + `
     uniform vec4 lampA, lampB, lampC;
     varying vec3 vWorld, vLocal, vN, vNL, vCol;
     varying vec4 vParm;
@@ -74,6 +81,7 @@
       vec3 base = vCol * (0.95 + 0.10 * vnoise(vLocal.xz * 0.9 + vLocal.y * 1.7 + vParm.y));
       float top = step(0.5, NL.y);
       float fk = clamp(1.0 - (fwidth(vLocal.x) + fwidth(vLocal.z) + fwidth(vLocal.y)) * 5.0, 0.0, 1.0);   // 近いほど 1（細かい線を描く）
+      float gloss = 0.0, metal = 0.0, shin = 30.0, sheen = 0.0;
       if (pat == 1 && top > 0.5) {
         if (room < -0.5) {
           // 屋上とテラス: 石張り
@@ -104,6 +112,8 @@
         vec2 id = vec2(floor(p.x / 0.055), floor(p.y / 0.36));
         vec3 book = 0.30 + 0.45 * cos(6.2831853 * (hash(id) + vec3(0.0, 0.33, 0.67)));
         base = mix(vCol, mix(vCol * 0.6, book, step(fract(p.y / 0.36), 0.80 + 0.14 * hash(id + 7.0))), shelf * fk);
+      } else if (pat >= 10) {
+        furnLook(pat, vLocal, NL, fk, vParm.y, base, gloss, metal, shin, sheen);
       }
       vec3 light;
       if (room < -0.5) {
@@ -113,9 +123,16 @@
         float nearLamp = min(1.0, step(10.6, vLocal.y) + step(15.9, vLocal.x) * step(vLocal.y, 1.3));
         light += lampC.y * nearLamp * vec3(1.0, 0.82, 0.58) * 0.45 * (0.3 + 0.7 * night);
       } else {
-        light = (ambCol * 0.60 + sunCol * 0.20) * (0.85 + 0.15 * NL.y) + lamp * vec3(1.0, 0.88, 0.70) * (0.80 + 0.12 * NL.y);
+        light = (ambCol * 0.55 + sunCol * 0.18) * (0.85 + 0.15 * NL.y) + lamp * vec3(1.0, 0.88, 0.70) * (0.58 + 0.14 * NL.y);
       }
       vec3 col = base * light;
+      if (pat >= 10) {
+        vec3 Vv = normalize(cameraPosition - vWorld), upw = normalize(vec3(-vWorld.xy, 1e-3));
+        col = furnSpec(col, base, N, Vv, upw, light, lamp * vec3(1.0, 0.88, 0.70) * 0.8 + ambCol * 0.2, sunDirAt(vWorld), sunCol * (room < -0.5 ? 1.0 : 0.4), gloss, metal, shin, sheen);
+        if (pat == 16) col = base * light * 0.5 + base * lamp * 1.3;
+        else if (pat == 17) col = base * (1.1 + 0.5 * vnoise(vec2(vLocal.x * 14.0, vLocal.y * 6.0 - time * 5.0)));
+        else if (pat == 18) col = mix(base * light * 0.5, ambCol * 1.1 + sunCol * 0.2 + lamp * 0.3, 0.3);
+      }
       if (pat == 3) col = base * light * 0.5 + lamp * vec3(1.0, 0.93, 0.78) * 1.5;
       else if (pat == 4) col = base * light * 0.6 + base * vParm.w * (0.4 + 0.8 * night);
       gl_FragColor = vec4(col, 1.0);
@@ -226,11 +243,6 @@
       B(30.3, 30.5, 0, 1.5, z - 0.1, z + 0.1, FRAME);
       B(30.2, 30.6, 1.5, 1.9, z - 0.2, z + 0.2, [1, 0.9, 0.7], 3, 9);
     }
-    for (let k = 0; k < 3; k++) {                                            // 寝いす
-      const z = -4 + k * 4;
-      B(28, 30, 0.25, 0.4, z - 0.4, z + 0.4, [0.92, 0.90, 0.84]); B(29.5, 30.1, 0.4, 0.9, z - 0.4, z + 0.4, [0.92, 0.90, 0.84]);
-      B(28.1, 28.2, 0, 0.25, z - 0.35, z + 0.35, FRAME); B(29.8, 29.9, 0, 0.25, z - 0.35, z + 0.35, FRAME);
-    }
     // 玄関前: ポーチと階段、ひさし
     BS(-3, 3, -4, 0, -14, -12, STONE, 1);
     for (let k = 1; k <= 9; k++) BS(-3, 3, -4, -0.17 * k, -14 - 0.32 * k, -14 - 0.32 * (k - 1), STONE, 1);
@@ -299,17 +311,9 @@
     [[-15.85, -10.85], [0, -10.85], [15.85, -10.85], [-15.85, 10.85], [15.85, 10.85], [-15.85, 0], [15.85, 0]].forEach(function (q) {
       B(q[0] - 0.14, q[0] + 0.14, RY + 1.1, RY + 1.5, q[1] - 0.14, q[1] + 0.14, [1, 0.9, 0.7], 3, 9);
     });
-    for (let k = 0; k < 4; k++) {
-      const x = 5 + k * 2.4;
-      BS(x - 0.4, x + 0.4, RY, RY + 0.4, -9.6, -7.6, [0.92, 0.90, 0.84]); B(x - 0.4, x + 0.4, RY + 0.4, RY + 0.9, -8.0, -7.5, [0.92, 0.90, 0.84]);
-    }
     C('cyl', -10, RY, -5, 4.2, 0.8, [0.90, 0.90, 0.88]); S(-12.1, -7.9, RY, RY + 0.8, -7.1, -2.9);
     C('cyl', -10, RY + 0.72, -5, 3.6, 0.1, [0.25, 0.70, 0.85], 4, 9, 0.5);
-    C('cyl', -4, RY, 2, 1.6, 0.72, [0.30, 0.22, 0.16]); S(-4.8, -3.2, RY, RY + 0.72, 1.2, 2.8);
     C('cyl', -4, RY + 0.72, 2, 0.08, 1.9, FRAME); C('cone', -4, RY + 2.3, 2, 3.6, 0.7, [0.90, 0.30, 0.25]);
-    [[-5.4, 2], [-2.6, 2], [-4, 0.6], [-4, 3.4]].forEach(function (q) { B(q[0] - 0.25, q[0] + 0.25, RY, RY + 0.45, q[1] - 0.25, q[1] + 0.25, [0.92, 0.90, 0.84]); });
-    // 望遠鏡（ガラスの端の宇宙を眺める）
-    C('cyl', 2, RY, 8, 0.12, 1.3, FRAME); B(1.85, 2.15, RY + 1.3, RY + 1.6, 7.4, 8.6, [0.85, 0.86, 0.88]);
 
     // ---- 間仕切り ----
     wall('z', 3.0, 3.2, -10.7, CORR, 0, 3.3, [D(-3, 0, 2.6)], INNER);
@@ -335,57 +339,87 @@
     sw(6, 3, 2 * FH + 1.25, CORR + 0.12); sw(7, -7.3, 2 * FH + 1.25, CORR - 0.12); sw(8, 11.7, 2 * FH + 1.25, CORR - 0.12);
     sw(9, 13.1, RY + 1.25, BAND - 0.22); sw(9, 15.68, 1.25, 0.6);
 
-    // ---- 家具 ----
-    const SOFA = [0.80, 0.78, 0.72], DARKW = [0.30, 0.22, 0.16], WHITE = [0.95, 0.95, 0.94];
-    const bed = function (x0, y, z0, col) {          // 頭を -x の壁に向けたベッド（幅 2.2 × 長さ 2.3）
-      BS(x0, x0 + 2.4, y, y + 0.32, z0, z0 + 2.2, DARKW);
-      B(x0 + 0.08, x0 + 2.36, y + 0.32, y + 0.58, z0 + 0.06, z0 + 2.14, WHITE);
-      B(x0 + 0.85, x0 + 2.38, y + 0.58, y + 0.66, z0 + 0.04, z0 + 2.16, col);
-      B(x0 + 0.15, x0 + 0.7, y + 0.58, y + 0.72, z0 + 0.2, z0 + 1.0, WHITE); B(x0 + 0.15, x0 + 0.7, y + 0.58, y + 0.72, z0 + 1.2, z0 + 2.0, WHITE);
-      B(x0 - 0.12, x0, y, y + 1.2, z0 - 0.1, z0 + 2.3, DARKW);
-      B(x0 - 0.05, x0 + 0.45, y, y + 0.5, z0 - 0.7, z0 - 0.2, DARKW); B(x0 - 0.05, x0 + 0.45, y, y + 0.5, z0 + 2.4, z0 + 2.9, DARKW);
-      beds.push({ p: [x0 + 1.2, y + 0.6, z0 + 1.1] });
+    // ================= 家具（Blender で作った形。js/furniture.js） =================
+    const fb = new COL.FURN.Bag(COL.FURN.PAL_HOME, 'iparm');
+    const F = function (name, x, y, z, ry, opt, solid) {
+      const r = fb.put(name, x, y, z, ry, opt);
+      if (r && solid !== false) r.boxes.forEach(function (b) { S(b[0], b[1], b[2], b[3], b[4], b[5]); });
+      return r;
     };
-    // 1階 居間: ソファとテレビ
-    BS(-11.4, -9.4, 0, 0.45, -2.4, 2.4, SOFA); B(-9.9, -9.4, 0.45, 0.95, -2.4, 2.4, SOFA);
-    B(-11.4, -9.9, 0.45, 0.7, -2.4, -1.9, SOFA); B(-11.4, -9.9, 0.45, 0.7, 1.9, 2.4, SOFA);
-    BS(-13.6, -12.6, 0, 0.4, -0.9, 0.9, DARKW);
-    B(-14.6, -8.6, 0, 0.02, -3.4, 3.4, [0.55, 0.30, 0.28]);                                       // 敷物
-    B(-15.68, -15.6, 1.0, 2.3, -1.3, 1.3, [0.05, 0.06, 0.08]); B(-15.6, -15.58, 1.05, 2.25, -1.25, 1.25, [0.03, 0.035, 0.04]);
-    BS(-15.68, -15.2, 0, 0.5, -1.8, 1.8, DARKW);
-    C('cyl', -14.6, 0, 9.6, 0.7, 0.6, [0.80, 0.78, 0.74]); C('dome', -14.6, 0.6, 9.6, 1.5, 1.0, [0.22, 0.50, 0.24]);     // 鉢植え
-    C('cyl', 2.2, 0, -9.8, 0.7, 0.6, [0.80, 0.78, 0.74]); C('dome', 2.2, 0.6, -9.8, 1.4, 0.9, [0.22, 0.50, 0.24]);
-    // 1階 台所・食堂
-    BS(4.6, 5.6, 0, 0.92, -9, -4, WHITE); B(4.55, 5.65, 0.92, 0.96, -9.05, -3.95, [0.20, 0.20, 0.22]);
-    BS(14.9, 15.68, 0, 0.92, 2, 6.3, WHITE); B(14.85, 15.68, 0.92, 0.96, 2, 6.3, [0.20, 0.20, 0.22]);
-    BS(3.3, 4.2, 0, 2.0, 4.2, 5.3, [0.80, 0.82, 0.84]);                                           // 冷蔵庫
-    BS(9, 12, 0.7, 0.78, -1.1, 1.1, DARKW); B(9.2, 9.35, 0, 0.7, -0.9, -0.75, DARKW); B(11.65, 11.8, 0, 0.7, -0.9, -0.75, DARKW);
-    B(9.2, 9.35, 0, 0.7, 0.75, 0.9, DARKW); B(11.65, 11.8, 0, 0.7, 0.75, 0.9, DARKW);
-    for (let k = 0; k < 3; k++) for (let sd = -1; sd <= 1; sd += 2) {
-      const x = 9.5 + k, z = sd * 1.6;
-      B(x - 0.22, x + 0.22, 0, 0.45, z - 0.22, z + 0.22, SOFA); B(x - 0.22, x + 0.22, 0.45, 0.95, z + sd * 0.16, z + sd * 0.22, SOFA);
-    }
-    // 2階 客用寝室・書斎・浴室
-    bed(-15.5, FH, -3, [0.45, 0.55, 0.70]);
-    BS(-7.4, -5.4, FH, FH + 2.3, -10.6, -9.9, DARKW);                                             // 洋服だんす
-    BS(-2, 2, FH + 0.7, FH + 0.76, -9.6, -8.6, DARKW); B(-1.9, -1.8, FH, FH + 0.7, -9.5, -8.7, DARKW); B(1.8, 1.9, FH, FH + 0.7, -9.5, -8.7, DARKW);
-    B(-0.25, 0.25, FH, FH + 0.45, -8.2, -7.7, [0.20, 0.20, 0.22]); B(-0.25, 0.25, FH + 0.45, FH + 1.0, -7.76, -7.7, [0.20, 0.20, 0.22]);
-    B(-0.5, 0.5, FH + 0.76, FH + 1.3, -9.5, -9.45, [0.05, 0.06, 0.08]);
-    BS(-5.08, -4.7, FH, FH + 2.5, -6, 5.5, [0.36, 0.26, 0.18], 5); BS(4.7, 5.08, FH, FH + 2.5, -6, 5.5, [0.36, 0.26, 0.18], 5);     // 本棚
-    BS(12.6, 14.6, FH, FH + 0.62, -9.9, -8.9, WHITE); B(12.75, 14.45, FH + 0.56, FH + 0.6, -9.75, -9.05, [0.35, 0.72, 0.85], 4, undefined, 0.15);   // 浴槽
-    BS(6, 8.6, FH, FH + 0.88, -10.6, -10.0, WHITE); B(6.4, 8.2, FH + 1.1, FH + 2.2, -10.68, -10.64, [0.70, 0.80, 0.86], 4, undefined, 0.1);
-    // 3階 主寝室とラウンジ
-    bed(-15.5, 2 * FH, -3.2, [0.62, 0.30, 0.30]);
-    B(-12.5, -6.5, 2 * FH, 2 * FH + 0.02, -5.2, 1.4, [0.82, 0.78, 0.68]);
-    BS(-3.2, -0.3, 2 * FH, 2 * FH + 2.3, -10.6, -9.9, DARKW);
-    BS(-3, -1, 2 * FH, 2 * FH + 0.45, 1, 3, SOFA); B(-1.5, -1, 2 * FH + 0.45, 2 * FH + 0.95, 1, 3, SOFA);
-    BS(9.5, 11.5, 2 * FH, 2 * FH + 0.45, -3, 2, SOFA); B(9.5, 10, 2 * FH + 0.45, 2 * FH + 0.95, -3, 2, SOFA);
-    BS(12.2, 13.2, 2 * FH, 2 * FH + 0.4, -1.3, 0.3, DARKW);
-    BS(2, 6, 2 * FH, 2 * FH + 1.05, -9.2, -8.5, DARKW); B(1.9, 6.1, 2 * FH + 1.05, 2 * FH + 1.1, -9.3, -8.4, [0.20, 0.20, 0.22]);   // バーカウンター
-    BS(2, 6, 2 * FH, 2 * FH + 2.2, -10.68, -10.3, [0.36, 0.26, 0.18], 5);
-    for (let k = 0; k < 3; k++) C('cyl', 2.8 + k * 1.2, 2 * FH, -7.7, 0.4, 0.7, [0.20, 0.20, 0.22]);
-    C('cyl', 14.6, 2 * FH, 5.4, 0.7, 0.6, [0.80, 0.78, 0.74]); C('dome', 14.6, 2 * FH + 0.6, 5.4, 1.5, 1.0, [0.22, 0.50, 0.24]);
-
+    const P = Math.PI, H2 = P / 2, F2 = FH, F3 = 2 * FH, CEIL_H = 3.3;
+    const bedAt = function (x, y, z) { F('bed', x, y, z, H2); beds.push({ p: [x, y + 0.6, z] });
+      for (let sd = -1; sd <= 1; sd += 2) { F('nightstand', -15.4, y, z + sd * 1.62, H2); F('tableLamp', -15.4, y + 0.64, z + sd * 1.62, 0, { s: 0.85 }, false); } };
+    // ---- 1階 居間: テレビ（西の壁）・ソファ・ひじ掛け椅子・低いテーブル・暖炉・本棚・グランドピアノ・柱時計 ----
+    B(-14.6, -8.6, 0, 0.02, -3.4, 3.4, [0.55, 0.30, 0.28], 10);                                      // 敷物
+    F('tvConsole', -15.45, 0, 0, H2, { s: [1.2, 1, 1] });
+    tvs.push({ id: 'home', a: F('tv', -15.62, 1.6, 0, H2, { s: 1.7 }, false).anchor('screen'), ny: H2, p: [-12.0, 0], r: 3.6, y: 0 });
+    F('speaker', -15.4, 0, -1.65, H2); F('speaker', -15.4, 0, 1.65, H2);
+    F('sofa', -10.3, 0, 0, -H2);
+    F('armchair', -12.9, 0, -2.6, 0.2); F('armchair', -12.9, 0, 2.6, P - 0.2);
+    F('coffeeTable', -12.9, 0, 0, H2);
+    F('sideTable', -10.3, 0, -1.9, 0); F('tableLamp', -10.3, 0.57, -1.9, 0, { s: 0.85 }, false);
+    F('sideTable', -10.3, 0, 1.9, 0); F('plantSmall', -10.3, 0.57, 1.9, 0, null, false);
+    F('fireplace', 3.0, 0, 3.5, -H2);
+    F('artFrame', 2.98, 1.95, 3.5, -H2, { s: 1.3 }, false);
+    F('chesterfield', -0.4, 0, 3.5, H2);
+    F('bookshelf', 2.82, 0, 5.4, -H2); F('bookshelf', 2.82, 0, -5.0, -H2); F('bookshelf', 2.82, 0, -6.25, -H2);
+    F('piano', -4.5, 0, -6.8, 0.15);
+    F('clock', -8.4, 0, 8.25, P);
+    F('plantFig', -14.6, 0, 9.4, 0); F('plantPalm', 1.6, 0, -9.6, 0.7); F('plantFig', -15.0, 0, -9.8, 2.0);
+    F('standLamp', -15.1, 0, 3.4, 0);
+    // ---- 1階 台所・食堂: 壁ぎわの台所・冷蔵庫・アイランドと椅子・下がる灯り・丸い食卓・酒の棚 ----
+    F('kitchenRun', 3.53, 0, 2.2, H2);
+    F('fridge', 3.58, 0, 4.95, H2);
+    F('espresso', 3.42, 0.92, 3.62, H2, { s: 0.9 }, false);
+    F('island', 7.6, 0, 0.8, H2);
+    for (let k = 0; k < 3; k++) { F('barStool', 8.6, 0, 0.0 + k * 0.8, -H2); F('pendant', 7.6, CEIL_H, 0.0 + k * 0.8, 0, { s: 0.7 }, false); }
+    F('roundDining', 11.4, 0, -6.2, 0);
+    for (let k = 0; k < 6; k++) { const a = k / 6 * 2 * P + 0.3; F('diningChair', 11.4 + Math.sin(a) * 1.05, 0, -6.2 + Math.cos(a) * 1.05, a + P); }
+    F('chandelierS', 11.4, CEIL_H, -6.2, 0, null, false);
+    F('vaseFlowers', 11.4, 0.76, -6.2, 0, { s: 0.8 }, false);
+    F('wineRack', 15.45, 0, 8.6, -H2);
+    F('plantPalm', 14.8, 0, -9.8, 0);
+    // ---- 2階 客用寝室: ベッド・そで机・たんす・鏡台・ひじ掛け椅子 ----
+    bedAt(-14.45, F2, -2.0);
+    F('wardrobe', -7.4, F2, -10.38, 0);
+    F('dresser', -13.6, F2, 6.1, P);
+    F('armchair', -7.2, F2, 3.6, -2.4); F('standLamp', -6.0, F2, 5.4, 0);
+    // ---- 2階 書斎: 窓ぎわの机・事務の椅子・画面、壁いっぱいの本棚、革のソファ、地球儀 ----
+    F('desk', 0, F2, -9.6, 0); F('officeChair', 0, F2, -8.5, P); F('computer', 0, F2 + 0.76, -9.6, 0, null, false);
+    for (let k = 0; k < 9; k++) { const z = -5.4 + k * 1.22; F('bookshelf', -4.9, F2, z, H2); F('bookshelf', 4.9, F2, z, -H2); }
+    F('chesterfield', 0, F2, 4.6, P); F('coffeeTable', 0, F2, 3.1, 0); F('globe', -3.4, F2, -8.6, 0.5);
+    F('standLamp', 3.6, F2, -9.2, 0);
+    // ---- 2階 浴室: 置き型の浴槽・2つの鉢の洗面台・トイレ・洗濯機2台・鉢植え ----
+    F('bathtub', 13.4, F2, -9.4, 0);
+    F('vanity', 8.0, F2, -10.42, 0);
+    F('toilet', 15.35, F2, -3.2, -H2);
+    F('washer', 15.38, F2, 1.6, -H2); F('washer', 15.38, F2, 2.25, -H2);
+    F('plantPalm', 6.2, F2, 5.4, 0, { s: 0.9 });
+    // ---- 3階 主寝室: ベッド・そで机・たんす・テレビ（仕切りの壁）・安楽椅子 ----
+    bedAt(-14.45, F3, -2.2);
+    F('wardrobe', -1.75, F3, -10.38, 0, { s: [1.4, 1, 1] });
+    F('tvConsole', -0.33, F3, -2.2, -H2);
+    tvs.push({ id: 'home2', a: F('tv', -0.13, F3 + 1.45, -2.2, -H2, { s: 1.2 }, false).anchor('screen'), ny: -H2, p: [-3.0, -2.2], r: 2.6, y: F3 });
+    F('loungeChair', -11.0, F3, 4.2, P - 0.6); F('standLamp', -12.3, F3, 5.6, 0);
+    F('plantFig', -1.2, F3, 5.6, 0);
+    // ---- 3階 ラウンジ: バー（酒の棚・背の高い椅子）、ビリヤード台と灯り、革のソファ、運動の器具、マッサージ椅子 ----
+    for (let k = 0; k < 3; k++) F('wineRack', 2.6 + k * 1.4, F3, -10.48, 0);
+    for (let k = 0; k < 3; k++) F('barStool', 2.8 + k * 1.2, F3, -7.6, P);
+    F('poolTable', 7.6, F3, 0.6, 0);
+    for (let k = -1; k <= 1; k++) F('pendant', 7.6 + k * 0.9, F3 + CEIL_H, 0.6, 0, { s: 0.7 }, false);
+    F('chesterfield', 14.4, F3, -4.2, -H2); F('coffeeTable', 12.9, F3, -4.2, H2);
+    F('armchair', 11.5, F3, -6.0, 0.9); F('armchair', 11.5, F3, -2.4, P - 0.9);
+    F('treadmill', 14.3, F3, 3.6, -H2); F('exerciseBike', 14.5, F3, 5.6, H2);
+    F('weightRack', 6.6, F3, 6.1, P); F('weightBench', 6.6, F3, 4.7, H2);
+    F('massageChair', 12.1, F3, 5.6, P);
+    F('plantPalm', 1.0, F3, 5.5, 0);
+    // ---- 屋上: 寝椅子・丸いテーブルと椅子・望遠鏡 ----
+    for (let k = 0; k < 4; k++) F('chaise', 5 + k * 2.4, RY, -8.6, P);
+    F('roundDining', -4, RY, 2, 0, { s: [1.0, 1, 1.0] });
+    for (let k = 0; k < 4; k++) { const a = k / 4 * 2 * P + P / 4; F('diningChair', -4 + Math.sin(a) * 1.05, RY, 2 + Math.cos(a) * 1.05, a + P); }
+    F('telescope', 2, RY, 8, 0.8);
+    // ---- テラス（プールの横）: 寝椅子 ----
+    for (let k = 0; k < 3; k++) F('chaise', 29.0, 0, -4 + k * 4, -H2);
     // ---- まとめて描く ----
     const mat = GL.material(VS, FS, null, {}), gmat = GL.material(VS, GFS, null, { transparent: true, depthWrite: false, side: THREE.DoubleSide });
     for (const k in lampU) { mat.uniforms[k] = lampU[k]; gmat.uniforms[k] = lampU[k]; }
@@ -396,10 +430,18 @@
     const n0 = grp.children.length;
     glass.build(grp, false, { box: gmat });
     for (let k = n0; k < grp.children.length; k++) grp.children[k].renderOrder = 3;
+    const fmat = GL.material(VS, FS, null, { vertexColors: true });
+    for (const k in lampU) fmat.uniforms[k] = lampU[k];
+    const fmesh = new THREE.Mesh(fb.build(), fmat);
+    fmesh.layers.enable(1);
+    grp.add(fmesh);
     sceneRef.add(grp);
     grp.updateMatrixWorld(true);
-    // 居間のテレビの画面（動画）。E でつけたり消したりする（js/tv.js）
-    COL.addTV(grp, 'home', 2.42, 1.14, [-15.575, 1.65, 0], Math.PI / 2, V.add(O, V.add(V.mul(E, -15.5), V.mul(UP, 1.65))));
+    // テレビの画面（動画）。居間と主寝室。E でつけたり消したりする（js/tv.js）
+    tvs.forEach(function (t) {
+      const a = t.a, off = 0.002;
+      COL.addTV(grp, t.id, a[3], a[4], [a[0] + Math.sin(t.ny) * off, a[1], a[2] + Math.cos(t.ny) * off], t.ny, V.add(O, V.add(V.mul(E, a[0]), V.add(V.mul(UP, a[1]), [0, 0, a[2]]))));
+    });
     syncLamps();
   }
 
@@ -465,8 +507,14 @@
   };
 
   // H キー: 自宅（買う前は売地の看板の前）へ移動
-  COL.goHome = function (p) {
+  COL.goHome = function (p, at) {
     let u, z, fw;
+    if (at && COL.save.owned) {
+      const a = (at[3] || 0) * Math.PI / 180, th = COL.landTheta(0, U0 + at[0]), np = COL.createPlayer(th, Z0 + at[2], Y0 + (at[1] || 0) + 0.05);
+      p.pos = np.pos; p.vel = [0, 0, 0]; p.up = np.up; p.fwd = V.norm(V.add(V.mul(E, Math.sin(a)), [0, 0, Math.cos(a)])); p.pitch = 0; p.fly = false;
+      COL.stepPlayer(p, {}, 0);
+      return;
+    }
     if (COL.save.owned) { u = U0; z = Z0 - 34; fw = [0, 0, 1]; }
     else { u = -1358 - 9; z = 29892 - 9; const f = COL.frameAt(COL.landTheta(0, u)); fw = V.norm([f.east[0], f.east[1], 1]); }
     const th = COL.landTheta(0, u), np = COL.createPlayer(th, z, COL.groundH(th, z) + 0.1);
@@ -517,10 +565,12 @@
       if (use) { COL.save.lamps[best.room] = on ? 0 : 1; syncLamps(); COL.storeSave(); return { text: '', used: true }; }
       return { text: 'E: ' + ROOMS[best.room] + 'の明かりを' + (on ? '消す' : 'つける'), used: false };
     }
-    // 居間のテレビ（ソファのあたりで）
-    if (e[1] < FH && Math.hypot(e[0] + 12.0, e[2]) < 3.6) {
-      const on = COL.tvOn('home');
-      if (use) { COL.setTV('home', !on); return { text: '', used: true }; }
+    // テレビ（居間のソファのあたり・主寝室のベッドの足もと）
+    for (let k = 0; k < tvs.length; k++) {
+      const t = tvs[k];
+      if (e[1] < t.y || e[1] > t.y + FH || Math.hypot(e[0] - t.p[0], e[2] - t.p[1]) > t.r) continue;
+      const on = COL.tvOn(t.id);
+      if (use) { COL.setTV(t.id, !on); return { text: '', used: true }; }
       return { text: 'E: テレビを' + (on ? '消す' : 'つける'), used: false };
     }
     // ベッド

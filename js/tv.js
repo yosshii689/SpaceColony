@@ -1,4 +1,4 @@
-// テレビ: 家とホテルのテレビで同じ動画（Noraemon.mp4）を映す
+// テレビ: 家・ホテル・宇宙船のテレビで同じ動画（Noraemon.mp4）を映す
 //  - どちらかのテレビをつけると再生し、両方消すと止める（つけ直すと続きから）
 //  - 画面は動画の縦横比に合わせて、テレビの枠の中に収める
 //  - 音は、ついているテレビに近いほど大きく聞こえる
@@ -86,7 +86,8 @@
   }
 
   // テレビの画面を作る。parent: 置く先（家・ホテルの Group）, id: テレビの名前, w / h: 枠の中の大きさ [m]
-  //  pos: 画面の中心（parent の座標）, ny: 画面の向き（y 軸まわりの回転。0 で +z を向く）, world: 画面の中心の世界の位置（音の大きさを測る）
+  //  pos: 画面の中心（parent の座標）, ny: 画面の向き（y 軸まわりの回転。0 で +z を向く）, world: 画面の中心の世界の位置（音の大きさを測る。
+  //  null なら毎フレーム画面の位置から測る。宇宙船のように動く物に付けるとき）
   COL.addTV = function (parent, id, w, h, pos, ny, world) {
     if (!video) makeVideo();
     const mat = new THREE.MeshBasicMaterial({ map: tex, toneMapped: false });
@@ -119,17 +120,20 @@
     const a = x1 - x0 + g * x1, b = x3 - x0 + k * x3, c = x0, d = y1 - y0 + g * y1, e = y3 - y0 + k * y3, f = y0;
     return 'matrix3d(' + [a / w, d / w, 0, g / w, b / h, e / h, 0, k / h, 0, 0, 1, 0, c, f, 0, 1].join(',') + ')';
   }
-  const _v = new THREE.Vector3(), _c = new THREE.Vector3(), _n = new THREE.Vector3();
+  const _v = new THREE.Vector3(), _c = new THREE.Vector3(), _n = new THREE.Vector3(), _w = new THREE.Vector3();
   // 毎フレーム（カメラを動かした後）: 音の大きさと、dom のときは動画を重ねる位置
   COL.updateTV = function (p, camera) {
     if (!video || failed) return;
     const e = COL.eyePos(p);
     let best = null, bd = 1e9;
     for (const id in sets) if (sets[id].on) sets[id].screens.forEach(function (s) {
-      const d = s.pos ? V.len(V.sub(e, s.pos)) : 1e9;
+      // 動く物（宇宙船）に付けた画面は、毎フレームその位置を測る
+      let w = s.pos;
+      if (!w) { _w.setFromMatrixPosition(s.mesh.matrixWorld); w = [_w.x, _w.y, _w.z]; }
+      const d = V.len(V.sub(e, w)) / Math.max(1, s.w / 2);       // 大きな画面ほど遠くまで聞こえる
       if (d < bd) { bd = d; best = s; }
     });
-    // 音: ついているテレビとの距離で決める（12m 先でほぼ聞こえない）
+    // 音: ついているテレビとの距離で決める（ふつうの大きさの画面なら 12m 先でほぼ聞こえない。シアターの大画面は もっと遠くまで）
     const vol = COL.muted ? 0 : Math.max(0, Math.min(1, 1.15 - bd / 11)) * 0.8;
     video.volume += (vol - video.volume) * 0.2;
     if (mode !== 'dom') return;

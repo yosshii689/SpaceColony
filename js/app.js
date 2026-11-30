@@ -183,8 +183,10 @@ function appMain() {
   if (q.get('people') === '1') COL.debugPeople = true;
   // 確認用: ?pilot=1&sx=&sy=&sz=&syaw=&spitch=&rare=1&cargo=数 / ?home=1
   if (q.get('pilot') === '1') COL.debugPilot(player, { pos: q.get('sz') !== null ? [num('sx', 0), num('sy', 0), num('sz', -2000)] : null, yaw: num('syaw', 0) * rad, pitch: num('spitch', 0) * rad, rare: q.get('rare') === '1', cargo: num('cargo', 0) });
-  if (q.get('home') === '1') COL.goHome(player);
-  if (q.get('hotel') === '1') COL.goHotel(player);              // 確認用: ホテルの部屋から始める
+  // 確認用: &at=x,床からの高さ,z,向き（度）で、家・ホテルの部屋の中の好きな所から始める（部屋の座標。向き 0 = +z）
+  const at = q.get('at') ? q.get('at').split(',').map(Number) : null;
+  if (q.get('home') === '1') COL.goHome(player, at);
+  if (q.get('hotel') === '1') COL.goHotel(player, at);          // 確認用: ホテルの部屋から始める
   // 確認用: 宇宙船の中から始める ?ship=1&deck=0（ガラスの球のビーチ）|1|2&sfly=1&region=0〜5&warp=1&jelly=1&sdx=&sdz=&syaw2=度&sy=&helm=1&craft=1
   // 惑星（js/planet.js）: &planet=番号&palt=地面からの高さ&plat=緯度&plon=経度&pyaw=向き&ppitch=機首の上下&pspeed=速さ&landed=1&foot=1&fyaw=&fpitch=
   //  &pgen=sync で地形をその場で全部作る（画面写真を撮るとき）
@@ -196,6 +198,7 @@ function appMain() {
     pyaw: num('pyaw', 0), ppitch: num('ppitch', 0), psun: q.get('psun') !== null ? num('psun', 30) : undefined, pspeed: q.get('pspeed') !== null ? num('pspeed', 0) : undefined, landed: q.get('landed') === '1', foot: q.get('foot') === '1',
     fyaw: q.get('fyaw') !== null ? num('fyaw', 0) : undefined, fpitch: q.get('fpitch') !== null ? num('fpitch', 0) : undefined });
   // &simt=秒: 命令のあと、その秒数ぶん宇宙船の動きを一気に進める（&simt2=秒: 暗転の後にさらに進める）
+  if (q.get('tvon')) setTimeout(function () { q.get('tvon').split(',').forEach(function (id) { COL.setTV(id, true); }); }, 300);   // 確認用: テレビをつけて始める
   if (q.get('hcam')) COL.shipCamOffset = q.get('hcam').split(',').map(Number);
   if (q.get('shipcmd')) setTimeout(function () {
     COL.debugShipCmd(q.get('shipcmd'));
@@ -356,6 +359,7 @@ function appMain() {
   });
   setMode(q.get('mode') !== 'normal');
   if (q.get('auto') === '1') { $('start').style.display = 'none'; $('title').style.display = 'none'; BOOT.titleOn = false; }
+  if (q.get('photo') === '1') document.body.classList.add('photo');     // 確認用: 文字を消して始める（P と同じ）
 
   // ---- 解像度の自動調整: fps が足りないときは描く画素数を減らす（R キーで 自動 / 100% / 75% / 50%） ----
   const RES_MODES = [0, 1, 0.75, 0.5];           // 0 = 自動

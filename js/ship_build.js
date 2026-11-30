@@ -1,10 +1,12 @@
 // 宇宙船アクアリス号の形と見た目（動かす仕組みは js/starship.js）
 //  - 船の座標: x = 横, y = 上, z = 前（船首が +z、船尾が -z）。原点は海面の高さ
-//  - 本体は2階建て。1階: ロビー・ラウンジ・バー・寝室・浴室・採掘艇の格納庫、2階: 展望ラウンジとブリッジ（操縦席・星図）
-//  - 本体の後ろに、楕円形のガラスの球が付いている（球の前の先が本体の後ろの面に少し触れるだけで、ほとんどかぶらない）
-//    中は海とビーチで、底も壁も天井もガラス。ビーチから遠浅の海（サンゴ礁）が続き、その先で深くなる
-//    船尾側の深い所は底がガラスで、宇宙が見える。昼はガラスがうっすら空色に光って明るく、夜は透けて星が見える
-//  - ビーチの奥（本体の後ろの面）の自動ドアから、歩いて本体の1階へ入れる
+//  - 外の形は「ガラスの球（楕円体）」と「流線形の本体」を、継ぎ目なくなめらかにつないだ一つの殻
+//    ・球の前の下側（ビーチと遠浅の海の下）と、前の端（ビーチの上の入り江）は本体の金属
+//    ・そこから斜めの継ぎ目で、球の上の大部分と、深い海の下（底）はガラスに変わる
+//  - 球の中は海とビーチ。ビーチの奥の壁（本体の後ろの面）の自動ドアから本体の1階へ
+//  - 本体は2階建て
+//    1階: 吹き抜けの大広間（左右の大階段・シャンデリア）、ラウンジとバー、主寝室と浴室（ジャグジー）、採掘艇の格納庫
+//    2階: 吹き抜けを囲む回廊と展望ラウンジ、ダイニング、書斎と星図、ブリッジ（頭上はガラス）
 //  - 外から見る面と中から見る面は別に作る（どちらも片面だけ描く）。ガラスは両面
 (function () {
   'use strict';
@@ -13,51 +15,163 @@
   const clamp = function (x, a, b) { return Math.min(b, Math.max(a, x)); };
   const smooth = function (a, b, x) { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
   const sq = function (x) { return x * x; };
+  const f = function (x) { return (+x).toFixed(4); };                 // GLSL に埋める数
 
   // ================= 寸法 =================
-  // ガラスの球（楕円体）: 横の半径 SA・高さの半径 SB・前後の半径 SC、中心 (0, SYC, SZC)。海面 y = 0 で切ると直径 約155m
-  //  前の先（z = SZC + SC = 44）が本体の後ろの面（z = 40）に 4m ほど入るだけ。そこに自動ドアがある
-  const SA = 82.5, SB = 33.75, SC = 86.25, SYC = 11.25, SZC = -42;
-  // 本体: 上から見て卵の形（後ろはほぼ平ら。前はとがる）。底 y0 から屋根 y1 まで。1階の床はビーチと同じ高さ（y = 2）
+  // ガラスの球（楕円体）: 横の半径 SA・高さの半径 SB・前後の半径 SC、中心 (0, SYC, SZC)
+  const SA = 84, SB = 40, SC = 92, SYC = 10, SZC = -42;
   const BY = 0;
-  const BODY = { a: 64, zc: 110, bR: 70, bF: 130, nx: 2.4, nr: 8, nf: 1.7, y0: BY - 8, y1: BY + 20.8, inset: 2.2 };
-  const FL1 = BY + 2, CE1 = BY + 10, FL2 = BY + 11, CE2 = BY + 19, ROOF = BY + 20.8, DOOR_TOP = BY + 6.5;
-  const Z_STERN = SZC - SC, Z_BOW = BODY.zc + BODY.bF;
-  const DOOR_Z = BODY.zc - BODY.bR;                               // 自動ドアのある後ろの面（z = 40）
-  Object.assign(SK, { BY: BY, SA: SA, SB: SB, SC: SC, SYC: SYC, SZC: SZC, BODY: BODY, FL1: FL1, CE1: CE1, FL2: FL2, CE2: CE2, ROOF: ROOF,
-                      DOOR_TOP: DOOR_TOP, DOOR_Z: DOOR_Z, Z_STERN: Z_STERN, Z_BOW: Z_BOW });
+  // 本体の後ろの壁（ビーチの奥）。ビーチ側の面が DOOR_Z、部屋の側の面が IN_Z
+  const DOOR_Z = 40, WALL_T = 0.8, IN_Z = DOOR_Z + WALL_T, DOOR_PZ = DOOR_Z + WALL_T / 2;
+  const FL1 = 2, CE1 = 10, FL2 = 11, CE2 = 19, DOOR_TOP = 6.5, DOOR_HW = 3.6;
+  const Z_STERN = SZC - SC, Z_BOW = 240, ZB0 = -12;
+  const HT = 1.6, KBL = 6, NTOP = 2.8, NBOT = 2.4;                     // 外板の厚さ・つなぎ目の丸み・断面の角ばり（上・下）
+  const SEAM = { y0: -2, z0: 18, y1: 34, z1: 32 };                      // 上の継ぎ目（ガラスと金属の境）
+  const HOLE = { x: 14, z1: 62 };                                       // 吹き抜け（|x| < 14, DOOR_Z < z < 62）
+  const Z1_END = 230, Z2_END = 226;                                     // 1階・2階の前の端
+  const WIN1 = [3.2, 8.8], WIN2 = [12.2, 18.2], WIN_Z0 = DOOR_Z + 3, WIN1_Z1 = 227, WIN2_Z1 = 209, SCREEN_Z0 = 194, SCREEN_Z1 = 232;
+  const LS = 6;                                                         // 天井の灯りの間隔
+  const ENG = { x: 62, y: -8, z0: 34, z1: 162, r: 8.6 };                // 両わきのエンジン
+  // 海底の高さ: ドアの前のビーチ（y = 2）→ 波打ちぎわ → ひざの深さの浅瀬 → サンゴの斜面 → 深い所（底はガラス）
+  const SAND = [[2.0, 33, 24], [1.6, 24, 12], [9, 14, -6], [12, -2, -22], [12, -18, -34]];
+  const sandY = function (z) { let y = 2; for (let k = 0; k < SAND.length; k++) y -= SAND[k][0] * smooth(SAND[k][1], SAND[k][2], z); return y; };
+  Object.assign(SK, { BY: BY, SA: SA, SB: SB, SC: SC, SYC: SYC, SZC: SZC, FL1: FL1, CE1: CE1, FL2: FL2, CE2: CE2, DOOR_TOP: DOOR_TOP, DOOR_Z: DOOR_Z,
+                      DOOR_PZ: DOOR_PZ, IN_Z: IN_Z, WALL_T: WALL_T, Z_STERN: Z_STERN, Z_BOW: Z_BOW, HOLE: HOLE, Z1_END: Z1_END, Z2_END: Z2_END, ENG: ENG,
+                      ROOF: CE2 + 6 });
 
-  // ガラスの球の下半分・上半分の高さ（x, z の所で）
+  // ---- ガラスの球 ----
   function shellLow(x, z) { const r2 = sq(x / SA) + sq((z - SZC) / SC); return r2 >= 1 ? SYC : SYC - SB * Math.sqrt(1 - r2); }
   function shellHigh(x, z) { const r2 = sq(x / SA) + sq((z - SZC) / SC); return r2 >= 1 ? SYC : SYC + SB * Math.sqrt(1 - r2); }
-  // 砂の高さ: ドアの前のビーチ（y = 2）から、ゆるやかに水に入り、ひざ〜3m ほどの遠浅の海（サンゴ礁）が続く
-  //  z = -20 から先で深く落ち込み、船尾側はガラスの底より下（= ガラスが見える）
-  const sandY = function (z) { return 2 - 2.3 * smooth(36, 22, z) - 3.2 * smooth(22, -20, z) - 22 * smooth(-20, -50, z); };
-  // 球の中の床（砂か、ガラスの殻の高い方）
   function floorY(x, z) { return Math.max(shellLow(x, z), sandY(z)); }
-  // 床がガラスかどうか（1 = ガラス）
   const glassK = function (x, z) { return smooth(-0.3, 0.3, shellLow(x, z) - sandY(z)); };
-  // 楕円体の式の値（1 未満なら中）。m: 内側へのゆとり
   function domeVal(x, y, z, m) { m = m || 0; return sq(x / (SA - m)) + sq((y - SYC) / (SB - m)) + sq((z - SZC) / (SC - m)); }
-  // 本体の平面（卵形）。eggVal が 1 未満なら中。inset: 内側へのずれ
-  function eggVal(x, z, inset) {
-    inset = inset || 0;
-    const dz = z - BODY.zc, back = dz < 0;
-    return Math.pow(Math.abs(x) / (BODY.a - inset), BODY.nx) + Math.pow(Math.abs(dz) / ((back ? BODY.bR : BODY.bF) - inset), back ? BODY.nr : BODY.nf);
+  // 上の継ぎ目の z（高さ y の所で。これより後ろがガラス）
+  function seamZ(y) {
+    if (y < SEAM.y0) return SEAM.z0 + (SEAM.y0 - y) * 3;
+    const u = clamp((y - SEAM.y0) / (SEAM.y1 - SEAM.y0), 0, 1);
+    return SEAM.z0 + (SEAM.z1 - SEAM.z0) * (1 - (1 - u) * (1 - u));
   }
-  function eggPoint(phi, inset) {
-    const c = Math.cos(phi), s = Math.sin(phi), back = s < 0;
-    return [(BODY.a - inset) * Math.sign(c) * Math.pow(Math.abs(c), 2 / BODY.nx),
-            BODY.zc + (back ? -(BODY.bR - inset) : (BODY.bF - inset)) * Math.pow(Math.abs(s), 2 / (back ? BODY.nr : BODY.nf))];
+  // 殻の上の点がガラスか（> 0 ならガラス。砂より下と、継ぎ目より前は金属）
+  const glassG = function (x, y, z) { return Math.min(y - sandY(z) - 0.25, seamZ(y) - z); };
+
+  // ---- 本体: 側面の上の線 T・下の線 B・いちばん広い所の半分の幅 W（z ごと）。断面は超楕円 ----
+  const NOSE_Z = 170, YN = 6;                                          // 船首の丸みの始まりと、船首の先の高さ
+  function noseK(z) { const u = clamp((z - NOSE_Z) / (Z_BOW - NOSE_Z), 0, 1); return Math.sqrt(Math.max(0, 1 - u * u)); }
+  function bodyW(z) {
+    if (z >= 120) { const u = clamp((z - 120) / (Z_BOW - 120), 0, 1); return 66 * Math.pow(Math.max(0, 1 - Math.pow(u, 2.2)), 0.6); }
+    return 66 - 11 * smooth(120, 40, z) - 17 * smooth(40, 12, z);
   }
-  // 本体の後ろの面の z（x の所で）
-  function bodyRearZ(x, inset) {
-    inset = inset || 0;
-    const t = 1 - Math.pow(Math.abs(x) / (BODY.a - inset), BODY.nx);
-    return t <= 0 ? BODY.zc : BODY.zc - (BODY.bR - inset) * Math.pow(t, 1 / BODY.nr);
+  function bodyT(z) { const t = 27 - 4.5 * smooth(40, 205, z) - 20 * smooth(38, 8, z); return YN + (t - YN) * noseK(z); }
+  function bodyB(z) { const b = -20 + 6 * smooth(40, 205, z); return YN + (b - YN) * noseK(z); }
+  function bodyYB(z) { const T = bodyT(z), B = bodyB(z); return B + 0.62 * (T - B); }          // いちばん広い所の高さ
+  // 断面の中か（1 未満なら中）。ins: 内側へのずれ（外板の厚さなど）
+  function secF(x, y, z, ins) {
+    const W = bodyW(z) - ins, yb = bodyYB(z), T = bodyT(z) - ins, B = bodyB(z) + ins;
+    if (W <= 0 || T <= yb || B >= yb) return 9;
+    const up = y >= yb, n = up ? NTOP : NBOT, H = up ? T - yb : yb - B;
+    return Math.pow(Math.abs(x) / W, n) + Math.pow(Math.abs(y - yb) / H, n);
   }
-  Object.assign(SK, { shellLow: shellLow, shellHigh: shellHigh, sandY: sandY, floorY: floorY, glassK: glassK, domeVal: domeVal,
-                      eggVal: eggVal, eggPoint: eggPoint, bodyRearZ: bodyRearZ });
+  // 部屋の内側の壁の、高さ y での半分の幅
+  function xIn(y, z) {
+    const T0 = bodyT(z), B0 = bodyB(z), yb = B0 + 0.62 * (T0 - B0), W = bodyW(z) - HT, T = T0 - HT, B = B0 + HT;
+    if (W <= 0 || y >= T || y <= B) return 0;
+    const up = y >= yb, n = up ? NTOP : NBOT, H = up ? T - yb : yb - B;
+    return W * Math.pow(Math.max(0, 1 - Math.pow(Math.abs(y - yb) / H, n)), 1 / n);
+  }
+  // 断面の超楕円の上の点（角度 phi: -π/2 = 下 〜 π/2 = 上、右側）
+  function secPoint(phi, z, ins) {
+    const W = bodyW(z) - ins, yb = bodyYB(z), up = phi >= 0, n = up ? NTOP : NBOT, H = up ? bodyT(z) - ins - yb : yb - bodyB(z) - ins;
+    return [W * Math.pow(Math.abs(Math.cos(phi)), 2 / n), yb + Math.sign(phi) * H * Math.pow(Math.abs(Math.sin(phi)), 2 / n)];
+  }
+  function secPhi(y, z, ins) {
+    const yb = bodyYB(z), up = y >= yb, n = up ? NTOP : NBOT, H = up ? bodyT(z) - ins - yb : yb - bodyB(z) - ins;
+    return Math.sign(y - yb) * Math.asin(Math.pow(Math.min(1, Math.abs(y - yb) / H), n / 2));
+  }
+
+  // ---- 外の殻: 中心の線 (0, centerY(z)) から見た半径を、ドームと本体のなめらかな大きい方にする ----
+  function centerY(z) { const yb = bodyYB(Math.max(z, ZB0)); return yb + (SYC - yb) * smooth(20, -40, z); }
+  function domeRay(th, z) {
+    const w = (z - SZC) / SC;
+    if (Math.abs(w) >= 1) return -1e9;
+    const k = Math.sqrt(1 - w * w), a = SA * k, b = SB * k, o = centerY(z) - SYC, dx = Math.sin(th), dy = Math.cos(th);
+    const C0 = sq(o / b) - 1;
+    if (C0 >= 0) return -1e9;
+    const A = sq(dx / a) + sq(dy / b), B = 2 * o * dy / (b * b);
+    return (-B + Math.sqrt(B * B - 4 * A * C0)) / (2 * A);
+  }
+  function bodyRay(th, z) {
+    if (z < ZB0 || z > Z_BOW) return -1e9;
+    const yc = centerY(z), dx = Math.sin(th), dy = Math.cos(th);
+    if (secF(0, yc, z, 0) >= 1) return -1e9;
+    let lo = 0, hi = 150;
+    for (let i = 0; i < 34; i++) { const m = (lo + hi) / 2; if (secF(m * dx, yc + m * dy, z, 0) < 1) lo = m; else hi = m; }
+    return lo;
+  }
+  const smax = function (a, b, k) { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.max(a, b) + h * h * k * 0.25; };
+  // 半径の表: z は両端ほど細かく、角度 th（0 = 真上、π/2 = +x）は 192 等分
+  const NTH = 192, ZS = [], RU = new Float32Array(321 * NTH);
+  (function () {
+    const n = 320;
+    for (let i = 0; i <= n; i++) { const t = i / n, s = 0.5 - 0.5 * Math.cos(Math.PI * t); ZS.push(Z_STERN + (Z_BOW - Z_STERN) * (0.4 * t + 0.6 * s)); }
+    for (let i = 0; i <= n; i++) for (let j = 0; j < NTH; j++) {
+      const th = j / NTH * TAU;
+      RU[i * NTH + j] = Math.max(0, smax(domeRay(th, ZS[i]), bodyRay(th, ZS[i]), KBL));
+    }
+  })();
+  function zIndex(z) {
+    let lo = 0, hi = ZS.length - 1;
+    if (z <= ZS[0]) return [0, 0];
+    if (z >= ZS[hi]) return [hi - 1, 1];
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (ZS[m] <= z) lo = m; else hi = m; }
+    return [lo, (z - ZS[lo]) / (ZS[lo + 1] - ZS[lo])];
+  }
+  // 外の殻の半径（角度 th・z の所。中心は (0, centerY(z))）
+  function hullR(th, z) {
+    const zi = zIndex(z), i = zi[0], t = zi[1];
+    let a = th / TAU * NTH; a = ((a % NTH) + NTH) % NTH;
+    const j = Math.floor(a), u = a - j, j1 = (j + 1) % NTH;
+    const r0 = RU[i * NTH + j] * (1 - u) + RU[i * NTH + j1] * u, r1 = RU[(i + 1) * NTH + j] * (1 - u) + RU[(i + 1) * NTH + j1] * u;
+    return r0 * (1 - t) + r1 * t;
+  }
+  // 船の外の点 lp（船の座標）を、殻とエンジンの外へ押し出す（m: 余裕）。押したら true
+  function hullPush(lp, m) {
+    const x = lp[0], y = lp[1], z = lp[2];
+    let hit = false;
+    if (z > Z_STERN - m && z < Z_BOW + m) {
+      const zc = clamp(z, Z_STERN, Z_BOW), yc = centerY(zc), dy = y - yc, rho = Math.hypot(x, dy);
+      const th = Math.atan2(x, dy), r = hullR(th, zc) + m;
+      const endD = Math.min(z - Z_STERN, Z_BOW - z);
+      if (rho < r && endD > -m) {
+        // 両端の近くは前後へ、ほかは横へ（中心から外へ）押す
+        if (endD < m * 0.6 && rho < m) lp[2] = z < 0 ? Z_STERN - m : Z_BOW + m;
+        else { const k = r / Math.max(rho, 1e-3); lp[0] = rho < 1e-3 ? 0 : x * k; lp[1] = rho < 1e-3 ? yc + r : yc + dy * k; }
+        hit = true;
+      }
+    }
+    for (let sd = -1; sd <= 1; sd += 2) {
+      const ex = lp[0] - sd * ENG.x, ey = lp[1] - ENG.y, rr = Math.hypot(ex, ey);
+      if (lp[2] > ENG.z0 - m && lp[2] < ENG.z1 + m && rr < ENG.r + m) {
+        const k = (ENG.r + m) / Math.max(rr, 1e-3); lp[0] = sd * ENG.x + ex * k; lp[1] = ENG.y + ey * k; hit = true;
+      }
+    }
+    return hit;
+  }
+  // 本体の部屋: 階 d（1, 2）の、z の所で歩ける半分の幅（足もとから頭まで）。0 なら歩けない
+  function deckHalf(d, z) {
+    const fl = d === 1 ? FL1 : FL2, zEnd = d === 1 ? Z1_END : Z2_END;
+    if (z < IN_Z || z > zEnd) return 0;
+    return Math.max(0, Math.min(xIn(fl + 0.2, z), xIn(fl + 1.9, z)));
+  }
+  const deckTop = function (z) { return bodyT(z) - HT; };
+  const holeAt = function (x, z) { return Math.abs(x) < HOLE.x && z < HOLE.z1 && z > DOOR_Z; };
+  // 船の中か（ガラスの球の中・本体の部屋の中）
+  function insideShip(x, y, z) {
+    if (z < DOOR_Z) return domeVal(x, y, z, 0) < 1;
+    return z < Z1_END && y > FL1 - 1 && y < Math.min(CE2 + 0.5, deckTop(z)) && Math.abs(x) < xIn(clamp(y, FL1, CE2), z);
+  }
+  Object.assign(SK, { shellLow: shellLow, shellHigh: shellHigh, sandY: sandY, floorY: floorY, glassK: glassK, domeVal: domeVal, glassG: glassG,
+                      bodyW: bodyW, bodyT: bodyT, bodyB: bodyB, xIn: xIn, centerY: centerY, hullR: hullR, hullPush: hullPush, deckHalf: deckHalf,
+                      deckTop: deckTop, holeAt: holeAt, insideShip: insideShip });
 
   // ================= 形を集める入れ物 =================
   //  頂点: 位置・法線・色・見た目の種類 sty（シェーダーで描き分ける）・追加の値 ex
@@ -74,7 +188,7 @@
     this.v(a, n, col, sty); this.v(b, n, col, sty); this.v(c, n, col, sty);
   };
   MB.prototype.quad = function (a, b, c, d, col, sty, want) { this.tri(a, b, c, col, sty, want); this.tri(a, c, d, col, sty, want); };
-  // 格子状の面。P[i][j] の位置、法線は格子のとなりから求め、sign で表裏を選ぶ。opt: { col(i,j,p), sty, skip(i,j), ex(i,j,p) }
+  // 格子状の面。P[i][j] の位置、法線は格子のとなりから求め、sign で表裏を選ぶ。opt: { col(i,j,p), sty, skip(i,j), ex(i,j,p), want }
   MB.prototype.grid = function (P, sign, opt) {
     const NI = P.length, NJ = P[0].length, N = [];
     for (let i = 0; i < NI; i++) {
@@ -117,7 +231,7 @@
       this.v(p, [_v3.x, _v3.y, _v3.z], col, sty, ex);
     }
   };
-  const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
+  const _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
   function mat(x, y, z, rx, ry, rz, sx, sy, sz) {
     _e.set(rx || 0, ry || 0, rz || 0); _q.setFromEuler(_e);
     return new THREE.Matrix4().compose(_p.set(x, y, z), _q, _s.set(sx === undefined ? 1 : sx, sy === undefined ? 1 : sy, sz === undefined ? 1 : sz));
@@ -130,14 +244,32 @@
     G.cyl8 = new THREE.CylinderGeometry(0.5, 0.5, 1, 10, 1, false);
     G.cone = new THREE.CylinderGeometry(0, 0.5, 1, 20, 1, false);
     G.sph = new THREE.SphereGeometry(0.5, 20, 12);
+    G.sphLo = new THREE.SphereGeometry(0.5, 10, 6);
     G.dome = new THREE.SphereGeometry(0.5, 24, 8, 0, TAU, 0, Math.PI / 2);
     G.torus = new THREE.TorusGeometry(0.5, 0.06, 8, 40);
     G.ring = new THREE.TorusGeometry(0.5, 0.008, 6, 64);
+    G.ringThin = new THREE.TorusGeometry(0.5, 0.012, 4, 96);
+    G.oct = new THREE.OctahedronGeometry(0.5, 0);
+    G.rbox = roundBox();
   }
+  // 角の丸い箱（球を押し広げた形。大きさ 1）
+  function roundBox() {
+    const g = new THREE.SphereGeometry(0.5, 20, 14), p = g.attributes.position, e = 0.28;
+    for (let i = 0; i < p.count; i++) {
+      const v = [p.getX(i) * 2, p.getY(i) * 2, p.getZ(i) * 2].map(function (a) { return Math.sign(a) * Math.pow(Math.abs(a), e) * 0.5; });
+      p.setXYZ(i, v[0], v[1], v[2]);
+    }
+    g.computeVertexNormals();
+    return g;
+  }
+  // 半径 R・太さ t の輪（xy 面。床に寝かせるときは x 軸まわりに π/2 回す）
+  const ringCache = {};
+  function ringOf(R, t) { const k = R.toFixed(2) + '_' + t.toFixed(3); return ringCache[k] || (ringCache[k] = new THREE.TorusGeometry(R, t, 8, Math.max(24, Math.round(R * 14)))); }
   // よく使う置き方: 中心 (x, y, z)・大きさ (sx, sy, sz)・y 軸まわりの回転 ry
   MB.prototype.box = function (x, y, z, sx, sy, sz, col, sty, ry) { this.geo(G.box, mat(x, y, z, 0, ry || 0, 0, sx, sy, sz), col, sty); };
   MB.prototype.cyl = function (x, y, z, d, h, col, sty, rx, rz, lo) { this.geo(lo ? G.cyl8 : G.cyl, mat(x, y, z, rx || 0, 0, rz || 0, d, h, d), col, sty); };
   MB.prototype.sph = function (x, y, z, sx, sy, sz, col, sty) { this.geo(G.sph, mat(x, y, z, 0, 0, 0, sx, sy, sz), col, sty); };
+  MB.prototype.rbox = function (x, y, z, sx, sy, sz, col, sty, ry) { this.geo(G.rbox, mat(x, y, z, 0, ry || 0, 0, sx, sy, sz), col, sty); };
   MB.prototype.build = function (withEx) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
@@ -150,7 +282,7 @@
   };
   SK.MB = MB; SK.mat = mat; SK.unitGeos = unitGeos; SK.G = G;
 
-  // ================= シェーダー =================
+  // ================= シェーダーの部品 =================
   //  船の中の物は船の座標のまま描く（ワールドへは modelMatrix = 船の位置と向き）。光の向きやカメラの位置も船の座標で渡す
   SK.near = [];                     // 船のすぐ近くでだけ描く物（サンゴ・ヤシ・植木）
   const SU = SK.U = {
@@ -158,21 +290,22 @@
     envSunL: { value: new THREE.Vector3(0, 0, 1) },           // 船の外の恒星の向き（船の座標）
     envSunC: { value: new THREE.Color(1, 1, 1) },
     envAmbC: { value: new THREE.Color(0.2, 0.22, 0.26) },
-    skySunL: { value: new THREE.Vector3(0, 1, 0) },           // 1階の空の照明の太陽の向き
+    skySunL: { value: new THREE.Vector3(0, 1, 0) },           // ガラスの球の中の空の太陽の向き
     skySunC: { value: new THREE.Color(1, 1, 1) },
     skyAmbC: { value: new THREE.Color(0.5, 0.55, 0.65) },
     wfogC: { value: new THREE.Color(0.05, 0.32, 0.42) },      // 海の中の色
     time: { value: 0 },
-    wmode: { value: 0 },                                      // 0: 1階の外, 1: 1階の水の上, 2: 水の中
-    dayK: { value: 1 },                                       // 1階の昼の度合い
+    wmode: { value: 0 },                                      // 0: 船の外, 1: 船の中の水の上, 2: 水の中
+    dayK: { value: 1 },                                       // 球の中の昼の度合い
     fx: { value: 1 },
     engineK: { value: 0.3 },
     leafMap: { value: null },
-    inDomeK: { value: 0 },                                    // カメラがガラスの球の中か
+    inDomeK: { value: 0 },                                    // カメラが船の中（球か本体の部屋）か
+    lampK: { value: 1 },                                      // 部屋の灯りの明るさ
   };
   const COMMON = `
     uniform vec3 camL, envSunL, envSunC, envAmbC, skySunL, skySunC, skyAmbC, wfogC;
-    uniform float time, wmode, dayK;
+    uniform float time, wmode, dayK, inDomeK;
     float sh21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
     float svn(vec2 p) {
       vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -180,8 +313,15 @@
     }
     float sh31(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
     // 水を通して見たときの色。カメラが水の中なら距離で、水の上から水中の物を見るなら水の中を通る長さで、青く霞ませる
+    //  船の外から見るときは、球の中の水面より下の物を深さで霞ませる
     vec3 waterTint(vec3 col, vec3 p) {
-      if (wmode < 0.5) return col;
+      if (wmode < 0.5) {
+        if (p.y > 0.0 || p.z > ${f(DOOR_Z)}) return col;
+        vec3 q = (p - vec3(0.0, ${f(SYC)}, ${f(SZC)})) / vec3(${f(SA)}, ${f(SB)}, ${f(SC)});
+        if (dot(q, q) > 0.995) return col;
+        float k = 1.0 - exp(-(-p.y * 1.4 + 5.0) * 0.045);
+        return mix(col * exp(-(-p.y + 4.0) * vec3(0.10, 0.035, 0.022)), wfogC, k);
+      }
       vec3 d = p - camL;
       float dist = length(d) + 1e-3;
       if (wmode > 1.5) {
@@ -195,7 +335,7 @@
       }
       return col;
     }`;
-  // 1階の空（向き d に見える色）
+  // 球の中の空（向き d に見える色）
   const SKY = `
     vec3 skyCol(vec3 d) {
       float e = d.y, ee = max(e, 0.0);
@@ -229,7 +369,145 @@
       }
       return c;
     }`;
-  SK.GLSL = { COMMON: COMMON, SKY: SKY };
+  // 形の計算（JS の関数と同じ式）
+  const sandGL = SAND.map(function (s) { return ' - ' + f(s[0]) + ' * sstep(' + f(s[1]) + ', ' + f(s[2]) + ', z)'; }).join('');
+  const SHAPE = `
+    float sstep(float a, float b, float x) { float t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
+    float sandY(float z) { return 2.0${sandGL}; }
+    float seamZ(float y) {
+      if (y < ${f(SEAM.y0)}) return ${f(SEAM.z0)} + (${f(SEAM.y0)} - y) * 3.0;
+      float u = clamp((y - ${f(SEAM.y0)}) / ${f(SEAM.y1 - SEAM.y0)}, 0.0, 1.0);
+      return ${f(SEAM.z0)} + ${f(SEAM.z1 - SEAM.z0)} * (1.0 - (1.0 - u) * (1.0 - u));
+    }
+    float glassG(vec3 p) { return min(p.y - sandY(p.z) - 0.25, seamZ(p.y) - p.z); }
+    float noseK(float z) { float u = clamp((z - ${f(NOSE_Z)}) / ${f(Z_BOW - NOSE_Z)}, 0.0, 1.0); return sqrt(max(0.0, 1.0 - u * u)); }
+    float bodyW(float z) {
+      if (z >= 120.0) { float u = clamp((z - 120.0) / ${f(Z_BOW - 120)}, 0.0, 1.0); return 66.0 * pow(max(1e-5, 1.0 - pow(max(u, 1e-5), 2.2)), 0.6); }
+      return 66.0 - 11.0 * sstep(120.0, 40.0, z) - 17.0 * sstep(40.0, 12.0, z);
+    }
+    float bodyT(float z) { float t = 27.0 - 4.5 * sstep(40.0, 205.0, z) - 20.0 * sstep(38.0, 8.0, z); return ${f(YN)} + (t - ${f(YN)}) * noseK(z); }
+    float bodyB(float z) { float b = -20.0 + 6.0 * sstep(40.0, 205.0, z); return ${f(YN)} + (b - ${f(YN)}) * noseK(z); }
+    float xIn(float y, float z) {
+      float T0 = bodyT(z), B0 = bodyB(z), yb = B0 + 0.62 * (T0 - B0);
+      float W = bodyW(z) - ${f(HT)}, T = T0 - ${f(HT)}, B = B0 + ${f(HT)};
+      if (W <= 0.0 || y >= T || y <= B) return 0.0;
+      float n = y >= yb ? ${f(NTOP)} : ${f(NBOT)}, H = y >= yb ? T - yb : yb - B;
+      return W * pow(max(1e-5, 1.0 - pow(abs(y - yb) / H, n)), 1.0 / n);
+    }
+    bool holeAt(vec2 xz) { return abs(xz.x) < ${f(HOLE.x)} && xz.y < ${f(HOLE.z1)} && xz.y > ${f(DOOR_Z)}; }
+    // 本体の窓（> 0: ガラスの中。値は窓の縁までの距離）
+    float winMask(vec3 p) {
+      float m = -9.0, za = p.z - ${f(WIN_Z0)};
+      m = max(m, min(min(p.y - ${f(WIN1[0])}, ${f(WIN1[1])} - p.y), min(za, ${f(WIN1_Z1)} - p.z)));
+      m = max(m, min(min(p.y - ${f(WIN2[0])}, ${f(WIN2[1])} - p.y), min(za, ${f(WIN2_Z1)} - p.z)));
+      m = max(m, min(p.y - ${f(WIN2[0])}, min(p.z - ${f(SCREEN_Z0)}, ${f(SCREEN_Z1)} - p.z)));
+      return m;
+    }
+    // 窓の桟（縦の桟は 4.5m ごと。ブリッジの頭上は真ん中にも）
+    float mullion(vec3 p) {
+      float q = fract(p.z / 4.5), d = min(q, 1.0 - q) * 4.5;
+      if (p.z > ${f(SCREEN_Z0)} && p.y > ${f(WIN2[1])}) d = min(d, abs(p.x));
+      return d;
+    }
+    // 本体の後ろの壁の開口（ドア・吹き抜けのガラスの壁・窓）
+    bool bulkOpen(vec2 q) {
+      float ax = abs(q.x);
+      if (ax < ${f(DOOR_HW)} && q.y < ${f(DOOR_TOP)}) return true;
+      if (ax < 13.4 && q.y > ${f(FL1 + 0.15)} && q.y < ${f(CE2 - 0.5)} && !(ax < 4.3 && q.y < ${f(DOOR_TOP + 0.6)})) return true;
+      if (ax > 16.0 && ax < 33.0 && q.y > ${f(WIN1[0])} && q.y < ${f(WIN1[1])}) return true;
+      if (ax > 16.0 && ax < 31.5 && q.y > ${f(WIN2[0])} && q.y < ${f(WIN2[1])}) return true;
+      return false;
+    }`;
+  // 球の中の照明: 金属の部分（入り江の壁とひさし）や本体の後ろの壁が、空の太陽と空の光をさえぎる
+  const LAMPS = [[-12, 3.0, 30.8], [12, 3.0, 30.8], [-30, 3.0, 29.5], [30, 3.0, 29.5], [0, 7.0, 37.0], [-30, 1.8, 2.0]];
+  const lampGL = LAMPS.map(function (q) { return '      lamp(p, N, vec3(' + q.map(f).join(', ') + '), dif);'; }).join('\n');
+  const DOMELIGHT = `
+    // 点 p から向き d へ進んだとき、球の金属の部分か本体にさえぎられるか（1 = 光が届く）
+    float domeVis(vec3 p, vec3 d) {
+      vec3 o = (p - vec3(0.0, ${f(SYC)}, ${f(SZC)})) / vec3(${f(SA)}, ${f(SB)}, ${f(SC)}), dd = d / vec3(${f(SA)}, ${f(SB)}, ${f(SC)});
+      float a = dot(dd, dd), b = dot(o, dd), c = dot(o, o) - 1.0, disc = b * b - a * c;
+      if (disc < 0.0) return 1.0;
+      float t = (-b + sqrt(disc)) / a;
+      if (d.z > 0.0 && (${f(DOOR_Z)} - p.z) / d.z < t) return 0.0;
+      vec3 h = p + d * t;
+      return smoothstep(-0.8, 0.8, glassG(h));
+    }
+    void lamp(vec3 p, vec3 N, vec3 lp, inout vec3 dif) {
+      vec3 L = lp - p; float d2 = dot(L, L); L *= inversesqrt(d2);
+      dif += vec3(1.0, 0.72, 0.42) * max(dot(N, L), 0.0) * 9.0 / (d2 + 4.0);
+    }
+    void domeLight(vec3 p, vec3 N, vec3 Vd, float shin, out vec3 dif, out vec3 spc) {
+      float sh = skySunL.y > 0.0 ? domeVis(p + N * 0.08, skySunL) : 0.0;
+      float sky = mix(0.45, 1.0, domeVis(p + N * 0.08, normalize(N + vec3(0.0, 1.5, 0.0))));
+      float ndl = max(dot(N, skySunL), 0.0);
+      dif = skyAmbC * (0.62 + 0.30 * N.y) * sky + skySunC * ndl * sh;
+      dif += (skyAmbC * 0.45 + skySunC * 0.40) * 0.42 * clamp(0.55 - 0.55 * N.y, 0.0, 1.0);      // 明るい砂と海からの照り返し
+      spc = skySunC * pow(max(dot(N, normalize(skySunL + Vd)), 0.0), shin) * sh * ndl * (shin + 8.0) / 60.0;
+      float nk = 1.0 - dayK;
+      if (nk > 0.01) {
+        vec3 l0 = dif;
+${lampGL}
+        dif = l0 + (dif - l0) * nk;
+      }
+    }`;
+  // 本体の部屋の照明: 天井の格子の灯り（下向きのスポット）とシャンデリア
+  const LCOL = 'vec3(1.0, 0.89, 0.74)';
+  const ROOMLIGHT = `
+    uniform vec3 chandP;
+    uniform float lampK;
+    bool lightOn(vec2 q, float cy) {
+      if (q.y < ${f(IN_Z + 1)}) return false;
+      bool upper = cy > ${f(CE1 + 0.5)};
+      if (!upper && holeAt(q)) return false;
+      if (upper && q.y > ${f(SCREEN_Z0 - 1)}) return false;
+      if (!upper && q.y > ${f(Z1_END - 1)}) return false;
+      return abs(q.x) < xIn(cy - 0.3, q.y) - 1.6;
+    }
+    float ceilOf(vec3 p) { return (p.y > ${f(CE1 + 0.3)} || holeAt(p.xz)) ? ${f(CE2)} : ${f(CE1)}; }
+    void roomLight(vec3 p, vec3 N, vec3 Vd, float shin, out vec3 dif, out vec3 spc) {
+      dif = vec3(0.0); spc = vec3(0.0);
+      float cy = ceilOf(p);
+      vec2 c = floor(p.xz / ${f(LS)});
+      for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) {
+        vec2 q = (c + vec2(float(i), float(j)) + 0.5) * ${f(LS)};
+        if (!lightOn(q, cy)) continue;
+        vec3 L = vec3(q.x, cy - 0.15, q.y) - p; float d2 = dot(L, L); L *= inversesqrt(d2);
+        float cone = smoothstep(0.84, 0.985, L.y);
+        float a = 34.0 / (d2 + 3.0) * (0.08 + 0.92 * cone);
+        float nl = max(dot(N, L), 0.0);
+        dif += nl * a;
+        spc += pow(max(dot(N, normalize(L + Vd)), 0.0), shin) * a * nl * (shin + 8.0) / 40.0;
+      }
+      // シャンデリア（吹き抜けと2階だけ）
+      if (holeAt(p.xz) || p.y > ${f(CE1 + 0.3)}) {
+        vec3 L = chandP - p; float d2 = dot(L, L); L *= inversesqrt(d2);
+        float a = 70.0 / (d2 + 8.0) * (0.15 + 0.85 * smoothstep(-0.3, 0.5, L.y)), nl = max(dot(N, L), 0.0);
+        dif += nl * a * vec3(1.0, 0.92, 0.78);
+        spc += pow(max(dot(N, normalize(L + Vd)), 0.0), shin) * a * nl * (shin + 8.0) / 40.0;
+      }
+      vec3 amb = vec3(0.14, 0.135, 0.13) + vec3(0.04) * (0.5 + 0.5 * N.y) + vec3(0.28, 0.25, 0.20) * max(-N.y, 0.0) + vec3(0.06, 0.055, 0.045) * (1.0 - abs(N.y));
+      dif = (amb + dif * ${LCOL}) * lampK;
+      spc *= ${LCOL} * lampK;
+    }
+    // 磨いた床や金に映る天井（灯りの丸い光と、シャンデリア）
+    vec3 roomRefl(vec3 p, vec3 R, float rough) {
+      float cy = ceilOf(p);
+      vec3 c = vec3(0.10, 0.09, 0.085);
+      if (R.y > 0.02) {
+        float t = (cy - 0.15 - p.y) / R.y;
+        vec3 h = p + R * t;
+        vec2 q = (floor(h.xz / ${f(LS)}) + 0.5) * ${f(LS)};
+        float r = 0.3 + rough * t * 0.5, d = length(h.xz - q);
+        c = mix(vec3(0.34, 0.31, 0.27), vec3(0.18, 0.16, 0.14), smoothstep(0.0, 25.0, t));
+        if (lightOn(q, cy)) c += ${LCOL} * exp(-d * d / (r * r)) * 4.0 * 0.09 / (r * r) * smoothstep(70.0, 20.0, t);
+      }
+      if (holeAt(p.xz) || p.y > ${f(CE1 + 0.3)}) {
+        vec3 d = chandP - p; float tc = dot(d, R);
+        if (tc > 0.0) { float m2 = dot(d, d) - tc * tc, r2 = 4.0 + rough * tc * tc * 0.05; c += vec3(1.0, 0.9, 0.7) * 2.5 * exp(-m2 / r2); }
+      }
+      return c * lampK;
+    }`;
+  SK.GLSL = { COMMON: COMMON, SKY: SKY, SHAPE: SHAPE };
 
   const VS = `
     attribute float sty;
@@ -248,91 +526,339 @@
       #endif
       gl_Position = projectionMatrix * modelViewMatrix * lp;
     }`;
-  // 見た目の種類 sty: 0 室内のつや消し, 1 室内の白いパネル, 2 光る物, 3 船体の外板, 4 1階（空の光）の物, 5 2・3階の床, 6 外の黒い縁, 8 画面
-  const FS = COMMON + `
-    varying vec3 vL, vN, vC;
-    varying float vS;
+  const GRIDLINE = `
     float gridLine(vec2 p, float per, float w) {
       vec2 g = abs(fract(p / per - 0.5) - 0.5) * per;
       vec2 fw = fwidth(p) + 1e-4;
       vec2 a = (1.0 - smoothstep(vec2(w) - fw, vec2(w) + fw, g)) * clamp(w * 2.0 / fw, 0.0, 1.0);
       return max(a.x, a.y);
     }
+    float lineAA(float d, float w) { float fw = fwidth(d) + 1e-4; return (1.0 - smoothstep(w - fw, w + fw, abs(d))) * clamp(w * 2.0 / fw, 0.0, 1.0); }`;
+  // 部屋の中と、ガラスの球の中の物（見た目の種類 sty で描き分ける。光は場所で決まる: 本体の部屋 = 天井の灯り、球の中 = 空）
+  //  0 つや消し, 1 壁（仕切り）, 2 光る物, 3 塗装, 4 つや消し（白）, 5 床（場所で 大理石・寄木・絨毯・石・格納庫）, 6 黒い金属,
+  //  7 木（くるみ・チーク）, 8 画面, 9 金, 10 布・ベルベット, 11 黒い漆, 12 クロム, 13 天井, 14 水（ジャグジー）, 15 クリスタル,
+  //  16 革, 18 石の外壁, 19 光るオニキス, 21 外板の内側の壁（窓を抜く）, 22 天井（窓と吹き抜けを抜く）, 23 後ろの壁の内側, 24 大理石（抜かない）
+  const FS = COMMON + SKY + SHAPE + DOMELIGHT + ROOMLIGHT + COL.GL.CAUSTIC + GRIDLINE + `
+    varying vec3 vL, vN, vC;
+    varying float vS;
+    int floorZone(vec3 p) {
+      if (p.y < ${f(CE1)}) {
+        if (p.z > 171.5) return 4;
+        if (p.z > 121.0 && p.z < 171.0 && p.x > 18.0) return 2;
+        if (p.z > 121.0 && p.z < 171.0 && p.x < -18.0) return 3;
+        return 0;
+      }
+      if (p.z > 76.0 && p.z < 121.0) return 1;
+      if (p.z > 166.0) return 5;
+      if (p.z > 121.0) return 2;
+      return 0;
+    }
+    bool woodWall(vec3 p) {
+      if (p.y < ${f(CE1)}) return p.z > 76.0 && p.z < 120.0 && abs(p.x) > 24.0;
+      return p.z > 76.0 && p.z < 166.0;
+    }
+    float fbm3(vec2 p) { return svn(p) * 0.55 + svn(p * 2.03 + 3.1) * 0.28 + svn(p * 4.11 + 7.7) * 0.17; }
+    vec3 marble(vec2 q, float k) {
+      vec2 id = floor(q / 1.5);
+      vec2 r = q + sh21(id) * 7.0;
+      float m1 = sin(r.x * 0.55 + r.y * 0.32 + 6.0 * fbm3(r * 0.22));
+      float m2 = sin(r.x * -0.21 + r.y * 0.61 + 5.0 * fbm3(r * 0.31 + 4.0));
+      float m3 = sin(r.x * 1.3 - r.y * 0.9 + 7.0 * fbm3(r * 0.5 + 9.0));
+      float w1 = 0.05 * (0.4 + svn(r * 0.3)), v1 = 1.0 - smoothstep(0.0, w1, abs(m1)), v2 = 1.0 - smoothstep(0.0, 0.012, abs(m2)), v3 = 1.0 - smoothstep(0.0, 0.02, abs(m3));
+      vec3 b = vec3(0.93, 0.93, 0.92) * (0.95 + 0.06 * fbm3(r * 0.6)) - vec3(0.05) * smoothstep(0.55, 0.9, fbm3(r * 0.12 + 2.0));
+      b = mix(b, vec3(0.55, 0.56, 0.58), v1 * 0.42 * k);
+      b = mix(b, vec3(0.70, 0.71, 0.72), v3 * 0.25 * k);
+      return mix(b, vec3(0.80, 0.66, 0.40), v2 * 0.30 * k);
+    }
     void main() {
       vec3 N = normalize(vN), Vd = normalize(camL - vL);
       int s = int(vS + 0.5);
-      vec3 col = vC, c;
-      if (s == 2) {
-        c = col * 1.5;
-      } else if (s == 8) {
-        float scan = 0.82 + 0.18 * sin(vL.y * 90.0 + time * 4.0);
+      bool inB = vL.z > ${f(DOOR_Z + 0.3)};
+      if ((s == 21 || s == 22) && winMask(vL) > 0.0) discard;
+      if ((s == 5 || s == 22) && inB && holeAt(vL.xz) && vL.y > ${f(CE1 - 0.1)} && vL.y < ${f(FL2 + 0.1)}) discard;
+      if ((s == 18 || s == 23) && bulkOpen(vL.xy)) discard;
+      if (s == 2) { gl_FragColor = vec4(waterTint(vC * 2.2, vL), 1.0); return; }
+      if (s == 8) {
+        float scan = 0.85 + 0.15 * sin(vL.y * 90.0 + time * 4.0);
         float blk = step(0.45, svn(vL.xz * 3.0 + vec2(floor(time * 2.0), 0.0)));
-        c = col * (0.6 + 0.6 * blk) * scan;
-      } else if (s == 3 || s == 6) {
-        vec2 q = abs(N.y) > 0.7 ? vL.xz : vec2(vL.x + vL.z, vL.y);
-        float pl = gridLine(q, 6.0, 0.05);
-        col *= 1.0 - 0.18 * pl;
-        // ガラスの球の中にある面（本体の後ろの面など）は、球の中の昼・夜の照明で照らす
-        vec3 dq = (vL - vec3(0.0, ${SYC.toFixed(1)}, ${SZC.toFixed(1)})) / vec3(${SA.toFixed(1)}, ${SB.toFixed(1)}, ${SC.toFixed(1)});
-        bool inDome = dot(dq, dq) < 1.0;
-        vec3 sunL = inDome ? skySunL : envSunL, sunC = inDome ? skySunC : envSunC, ambC = inDome ? skyAmbC : envAmbC;
-        float ndl = max(dot(N, sunL), 0.0);
-        vec3 H = normalize(sunL + Vd);
-        c = col * (ambC * (0.62 + 0.38 * N.y) + sunC * ndl) + sunC * pow(max(dot(N, H), 0.0), 70.0) * (s == 3 ? 0.55 : 0.2);
-        c += ambC * pow(1.0 - max(dot(N, Vd), 0.0), 4.0) * 0.4;
-        // 船体の灯り（帯）
-        float band = (1.0 - smoothstep(0.12, 0.2, abs(vL.y - 29.4))) * step(abs(N.y), 0.6);
-        c += vec3(0.30, 0.85, 1.0) * band * 1.3;
-      } else if (s == 4) {
-        float ndl = max(dot(N, skySunL), 0.0);
-        c = col * (skyAmbC * (0.72 + 0.28 * N.y) + skySunC * ndl);
-        c += skySunC * pow(max(dot(N, normalize(skySunL + Vd)), 0.0), 40.0) * 0.15;
-      } else {
-        vec3 amb = vec3(0.60, 0.64, 0.70);
-        float key = max(dot(N, normalize(vec3(0.25, 1.0, 0.15))), 0.0);
-        c = col * (amb * (0.62 + 0.38 * (0.5 + 0.5 * N.y)) + vec3(0.32, 0.30, 0.27) * key);
-        float fres = pow(1.0 - max(dot(N, Vd), 0.0), 4.0);
-        if (s == 1) c += vec3(0.55, 0.65, 0.78) * fres * 0.22;
-        if (s == 5) {
-          float g = gridLine(vL.xz, 4.0, 0.03);
-          c += vec3(0.75, 0.85, 1.0) * fres * 0.35;
-          c = mix(c, vec3(0.25, 0.85, 1.0) * 1.1, g * 0.45);
-        }
+        gl_FragColor = vec4(vC * (0.7 + 0.8 * blk) * scan, 1.0); return;
       }
-      c = waterTint(c, vL);
+      if (s == 15) {
+        float sp = sh31(floor(vL * 24.0) + floor(time * 3.0) * 0.0);
+        float tw = pow(max(dot(reflect(-Vd, N), normalize(vec3(0.3, 1.0, 0.2))), 0.0), 12.0);
+        float fr = pow(1.0 - abs(dot(N, Vd)), 2.0);
+        vec3 c = vC * (0.30 + 0.75 * fr) + vec3(1.0, 0.95, 0.85) * (step(0.86, sp) * 1.4 + tw * 1.6);
+        gl_FragColor = vec4(c * lampK, 1.0); return;
+      }
+      vec3 base = vC, emis = vec3(0.0);
+      float shin = 24.0, ks = 0.03, metal = 0.0, gloss = 0.0, sheen = 0.0, rough = 0.5;
+      float dk = clamp(1.0 - length(fwidth(vL)) * 3.0, 0.0, 1.0);          // 遠い所は細かい模様を消す
+      if (s == 5 || s == 24) {
+        int zone = s == 5 ? floorZone(vL) : 0;
+        vec2 q = vL.xz;
+        if (zone == 0) {
+          base = marble(q, dk) * (s == 24 ? vC : vec3(1.0));
+          base *= 1.0 - 0.30 * gridLine(q, 1.5, 0.005);
+          gloss = 0.8; rough = 0.04; ks = 0.05; shin = 160.0;
+        } else if (zone == 1) {
+          vec2 id = floor(vec2(q.x / 0.22, (q.y + floor(q.x / 0.22) * 0.9) / 2.4));
+          float h = sh21(id);
+          base = mix(vec3(0.36, 0.22, 0.12), vec3(0.52, 0.34, 0.19), h);
+          base *= 0.9 + 0.12 * sin(q.y * 9.0 + svn(q * vec2(2.0, 0.3) + id) * 8.0) * dk;
+          float sx = abs(fract(q.x / 0.22) - 0.5) * 0.22, sz = abs(fract((q.y + floor(q.x / 0.22) * 0.9) / 2.4) - 0.5) * 2.4;
+          base *= 1.0 - 0.35 * (1.0 - smoothstep(0.0, 0.006 + fwidth(q.x), 0.11 - sx)) * dk;
+          base *= 1.0 - 0.35 * (1.0 - smoothstep(0.0, 0.01 + fwidth(q.y), 1.2 - sz)) * dk;
+          gloss = 0.45; rough = 0.12; ks = 0.04; shin = 60.0;
+        } else if (zone == 2 || zone == 5) {
+          vec2 d = abs(fract(vec2(q.x + q.y, q.x - q.y) / 2.4) - 0.5);
+          float pat = (1.0 - smoothstep(0.0, 0.04, abs(d.x - 0.25))) + (1.0 - smoothstep(0.0, 0.04, abs(d.y - 0.25)));
+          base = zone == 2 ? vec3(0.10, 0.13, 0.22) : vec3(0.12, 0.13, 0.19);
+          base = mix(base, vec3(0.62, 0.50, 0.30), clamp(pat, 0.0, 1.0) * 0.25 * dk) * (0.9 + 0.15 * svn(q * 9.0) * dk);
+          shin = 6.0; ks = 0.0; sheen = 0.35;
+        } else if (zone == 3) {
+          vec2 id = floor(q / 1.2);
+          base = vec3(0.22, 0.23, 0.24) * (0.85 + 0.25 * sh21(id)) * (0.92 + 0.1 * svn(q * 4.0));
+          base *= 1.0 - 0.5 * gridLine(q, 1.2, 0.01);
+          gloss = 0.55; rough = 0.08; ks = 0.05; shin = 90.0;
+        } else {
+          base = vec3(0.25, 0.27, 0.29) * (0.92 + 0.1 * svn(q * 0.8));
+          base *= 1.0 - 0.3 * gridLine(q, 3.0, 0.02);
+          gloss = 0.3; rough = 0.2; ks = 0.04; shin = 50.0;
+        }
+      } else if (s == 1 || s == 21 || s == 23) {
+        vec3 Na = abs(N);
+        float u = Na.x > Na.z ? vL.z : vL.x;
+        float fl = vL.y < ${f(CE1 + 0.5)} ? ${f(FL1)} : ${f(FL2)}, ce = vL.y < ${f(CE1 + 0.5)} && !holeAt(vL.xz) ? ${f(CE1)} : ${f(CE2)};
+        if (inB && woodWall(vL) && s != 1) {
+          base = vec3(0.33, 0.20, 0.11) * (0.86 + 0.2 * svn(vec2(u * 0.7, vL.y * 9.0)) * dk);
+          base *= 1.0 - 0.5 * lineAA(fract(u / 1.2 + 0.5) - 0.5, 0.004);
+          gloss = 0.35; rough = 0.1; ks = 0.04; shin = 70.0;
+        } else {
+          base = vC * (0.97 + 0.03 * svn(vec2(u, vL.y) * 2.0));
+          base *= 1.0 - 0.25 * lineAA((fract(u / 2.4 + 0.5) - 0.5) * 2.4, 0.012);
+          gloss = 0.18; rough = 0.2; ks = 0.04; shin = 50.0;
+        }
+        // 金の幅木と、天井近くの間接照明の光
+        float bb = lineAA(vL.y - fl - 0.12, 0.06);
+        base = mix(base, vec3(0.85, 0.66, 0.36), bb);
+        if (inB) emis += ${LCOL} * smoothstep(ce - 1.6, ce - 0.05, vL.y) * 0.22 * lampK;
+      } else if (s == 13 || s == 22) {
+        float cyl = ceilOf(vL);
+        vec2 q = (floor(vL.xz / ${f(LS)}) + 0.5) * ${f(LS)};
+        float d = length(vL.xz - q);
+        base = vC * (1.0 - 0.18 * gridLine(vL.xz, ${f(LS)}, 0.05)) * (1.0 - 0.10 * gridLine(vL.xz + ${f(LS / 2)}, ${f(LS / 2)}, 0.02));
+        if (lightOn(q, cyl)) {
+          emis += ${LCOL} * (smoothstep(0.30, 0.22, d) * 4.0 + smoothstep(1.4, 0.3, d) * 0.12) * lampK;
+          base = mix(base, vec3(0.85, 0.66, 0.36), lineAA(d - 0.38, 0.045));
+        }
+        // 壁ぎわの光の溝
+        float edge = xIn(cyl - 0.3, vL.z) - abs(vL.x);
+        emis += ${LCOL} * smoothstep(2.2, 0.4, edge) * 0.35 * lampK;
+        shin = 10.0; ks = 0.01;
+      } else if (s == 7) {
+        float g = sin((vL.x + vL.z) * 3.0 + svn(vec2(vL.x + vL.z, vL.y) * vec2(0.6, 6.0)) * 6.0);
+        base = vC * (0.88 + 0.12 * g * dk);
+        gloss = 0.3; rough = 0.12; ks = 0.04; shin = 70.0;
+      } else if (s == 9) {
+        metal = 1.0; gloss = 0.7; rough = 0.12; shin = 90.0; ks = 0.9;
+      } else if (s == 10) {
+        shin = 6.0; ks = 0.01; sheen = 1.3;
+        base = vC * (0.93 + 0.07 * svn(vL.xz * 14.0 + vL.y * 9.0) * dk);
+      } else if (s == 11) {
+        gloss = 0.9; rough = 0.025; ks = 0.06; shin = 220.0;
+      } else if (s == 12) {
+        metal = 1.0; gloss = 0.95; rough = 0.04; shin = 160.0; ks = 0.95;
+      } else if (s == 14) {
+        float cs = caustic(vL.xz / 3.0, time * 0.9);
+        base = vec3(0.10, 0.55, 0.62);
+        emis = vec3(0.15, 0.75, 0.85) * (0.35 + 0.9 * cs) * lampK;
+        gloss = 0.8; rough = 0.03; ks = 0.05; shin = 200.0;
+      } else if (s == 16) {
+        base = vC * (0.9 + 0.12 * svn(vL.xz * 6.0 + vL.y * 5.0) * dk);
+        gloss = 0.15; rough = 0.25; ks = 0.06; shin = 30.0;
+      } else if (s == 18) {
+        vec2 q = vL.xy;
+        base = vec3(0.90, 0.87, 0.81) * (0.93 + 0.07 * svn(q * 0.6) + 0.04 * svn(q * 5.0) * dk);
+        base *= 1.0 - 0.22 * max(lineAA((fract(q.x / 3.0 + 0.5) - 0.5) * 3.0, 0.02), lineAA((fract(q.y / 1.5 + 0.5) - 0.5) * 1.5, 0.02));
+        shin = 30.0; ks = 0.03;
+      } else if (s == 19) {
+        vec2 q = vL.xy + vL.zz;
+        float t = svn(q * 0.9) * 0.6 + svn(q * 2.7) * 0.4;
+        base = vC * 0.4;
+        emis = vC * (0.55 + 0.9 * smoothstep(0.3, 0.8, t)) * lampK;
+        gloss = 0.6; rough = 0.05; ks = 0.05; shin = 120.0;
+      } else if (s == 3) {
+        gloss = 0.4; rough = 0.08; ks = 0.08; shin = 120.0;
+      } else if (s == 6) {
+        gloss = 0.3; rough = 0.15; ks = 0.2; shin = 70.0;
+      } else {
+        shin = 16.0; ks = 0.02;
+      }
+      vec3 dif, spc;
+      if (inB) roomLight(vL, N, Vd, shin, dif, spc); else domeLight(vL, N, Vd, shin, dif, spc);
+      vec3 c = base * dif * (1.0 - metal) + spc * mix(vec3(ks), base, metal);
+      if (gloss > 0.0) {
+        float F = mix(ks, 1.0, pow(1.0 - max(dot(N, Vd), 0.0), 5.0));
+        vec3 R = reflect(-Vd, N);
+        vec3 env = inB ? roomRefl(vL, R, rough) : skyCol(R) * (0.25 + 0.75 * domeVis(vL + N * 0.1, R));
+        c += env * gloss * mix(vec3(F), base, metal);
+      }
+      if (sheen > 0.0) c += base * dif * sheen * pow(1.0 - max(dot(N, Vd), 0.0), 2.0);
+      c += emis;
+      gl_FragColor = vec4(waterTint(c, vL), 1.0);
+    }`;
+  // 外から見る船の部品（エンジン・灯り・アンテナ）: 外の恒星と、まわりの光で照らす
+  const ENVREFL = `
+    vec3 envRefl(vec3 R) {
+      float up = R.y * 0.5 + 0.5, sd = max(dot(R, envSunL), 0.0);
+      vec3 c = envAmbC * (0.30 + 0.70 * up) * 0.85 + vec3(0.03, 0.035, 0.05) * exp(-R.x * R.x * 6.0);
+      return c + envSunC * (pow(sd, 6.0) * 0.22 + pow(sd, 60.0) * 0.9 + pow(sd, 900.0) * 6.0);
+    }`;
+  const EXT_FS = COMMON + ENVREFL + `
+    varying vec3 vL, vN, vC;
+    varying float vS;
+    void main() {
+      vec3 N = normalize(vN), Vd = normalize(camL - vL);
+      int s = int(vS + 0.5);
+      if (s == 2) { gl_FragColor = vec4(vC * 2.4, 1.0); return; }
+      float shin = 160.0, ks = 0.06, metal = 0.0, gloss = 0.5;
+      if (s == 6) { shin = 60.0; ks = 0.25; gloss = 0.3; }
+      if (s == 9 || s == 12) { metal = 1.0; shin = 120.0; ks = 0.9; gloss = 0.9; }
+      float ndl = max(dot(N, envSunL), 0.0);
+      vec3 H = normalize(envSunL + Vd);
+      vec3 c = vC * (envAmbC * (0.55 + 0.45 * N.y) + envSunC * ndl) * (1.0 - metal);
+      c += envSunC * pow(max(dot(N, H), 0.0), shin) * ndl * mix(vec3(ks), vC, metal) * (shin + 8.0) / 25.0;
+      float F = mix(ks, 1.0, pow(1.0 - max(dot(N, Vd), 0.0), 5.0));
+      c += envRefl(reflect(-Vd, N)) * gloss * mix(vec3(F), vC, metal);
       gl_FragColor = vec4(c, 1.0);
     }`;
-  // 1階の天井と壁: 空を映す照明
-  // 本体の中か（ガラスの球の、本体にめり込んだ所は描かない）
-  const BODYGL = `
-    bool inBody(vec3 p) {
-      if (p.y < ${BODY.y0.toFixed(2)} || p.y > ${BODY.y1.toFixed(2)} || abs(p.x) >= ${BODY.a.toFixed(2)}) return false;
-      float t = max(0.0, 1.0 - pow(abs(p.x) / ${BODY.a.toFixed(2)}, ${BODY.nx.toFixed(3)}));
-      return p.z > ${BODY.zc.toFixed(2)} - ${BODY.bR.toFixed(2)} * pow(t, ${(1 / BODY.nr).toFixed(5)});
+  // 外の殻（ドームと本体をつないだ面）。PART 0: 金属の外板, 1: ガラスの球, 2: 本体の窓ガラス
+  const HULL_VS = `
+    varying vec3 vL, vN;
+    void main() { vL = position; vN = normal; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+  const DIAGRID = `
+    // ガラスの球の骨組み（斜めの格子）
+    float diagrid(vec3 p) {
+      float az = atan(p.x, (p.z - ${f(SZC)}) * ${f(SA / SC)}) / 6.2831853 * 36.0;
+      float hv = (p.y - ${f(SYC)}) / 10.0;
+      vec2 q = vec2(az + hv, az - hv);
+      vec2 e = min(fract(q), 1.0 - fract(q)), fw = fwidth(q) + 1e-4;
+      vec2 ln = (1.0 - smoothstep(vec2(0.006), vec2(0.006) + fw * 1.5, e)) * clamp(0.014 / fw, 0.0, 1.0);
+      return max(ln.x, ln.y);
     }`;
-  // ガラスの球を中から見たときの、昼の空色の膜と人工の太陽。枠: 経線と緯線
-  const DOMEGL = `
-    uniform float inDomeK;
-    vec4 domeGlass(vec3 p, vec3 N) {
+  const HULL_FS = COMMON + SKY + SHAPE + ENVREFL + GRIDLINE + DIAGRID + `
+    varying vec3 vL, vN;
+    // 中から見たガラスの球: 昼は空色の膜と人工の太陽、夜は透けて星
+    vec4 domeIn(vec3 p, vec3 N) {
       vec3 d = normalize(p - camL);
       float fres = pow(1.0 - abs(dot(N, d)), 3.0);
-      vec2 q = vec2(atan(p.x, p.z - ${SZC.toFixed(1)}) * 20.0 / 3.14159265, p.y / 5.0);
-      vec2 e = min(fract(q), 1.0 - fract(q)), fw = fwidth(q) + 1e-4;
-      vec2 ln = (1.0 - smoothstep(vec2(0.006), vec2(0.006) + fw * 1.5, e)) * clamp(0.02 / fw, 0.0, 1.0);
-      float fr = max(ln.x, ln.y) * 0.85;
-      vec3 c; float a;
-      if (inDomeK > 0.5) {
-        c = skyCol(d);
-        a = 0.05 + dayK * 0.30 + fres * 0.2;
-        float s = max(dot(d, skySunL), 0.0);
-        a = max(a, min(1.0, smoothstep(0.9993, 0.9996, s) + pow(s, 300.0) * 0.5) * step(0.0, skySunL.y));
-        c += skySunC * smoothstep(0.9993, 0.9996, s) * 4.0;
-      } else {
-        c = mix(vec3(0.04, 0.08, 0.12), envAmbC * 1.4 + envSunC * 0.25, fres);
-        a = 0.10 + 0.45 * fres;
-      }
-      vec3 metal = vec3(0.75, 0.78, 0.82) * (inDomeK > 0.5 ? (skyAmbC + skySunC * 0.4) : (envAmbC * 1.5 + envSunC * 0.5));
+      float fr = diagrid(p) * 0.7;
+      vec3 c = skyCol(d);
+      float a = 0.05 + dayK * 0.30 + fres * 0.2;
+      float s = max(dot(d, skySunL), 0.0);
+      a = max(a, min(1.0, smoothstep(0.9993, 0.9996, s) + pow(s, 300.0) * 0.5) * step(0.0, skySunL.y));
+      c += skySunC * smoothstep(0.9993, 0.9996, s) * 4.0;
+      vec3 metal = vec3(0.62, 0.52, 0.38) * (skyAmbC * 0.55 + skySunC * 0.2);
       return vec4(mix(c, metal, fr), max(a, fr));
+    }
+    void main() {
+      vec3 N = normalize(vN), Vd = normalize(camL - vL);
+      float g = glassG(vL);
+      bool body = vL.z > ${f(DOOR_Z + 2)};
+      float w = body ? winMask(vL) : -9.0;
+      bool wg = w > 0.07 && mullion(vL) > 0.11;
+      #if PART == 1
+        if (g <= 0.45 || body) discard;
+        if (inDomeK > 0.5) {
+          if (vL.y < 0.02) discard;
+          gl_FragColor = domeIn(vL, N); return;
+        }
+        float cv = abs(dot(N, Vd)), F = 0.03 + 0.97 * pow(1.0 - cv, 5.0);
+        vec3 R = reflect(-Vd, N);
+        vec3 c = mix(vec3(0.02, 0.06, 0.08), envRefl(R), F);
+        float a = clamp(0.08 + 0.85 * F, 0.0, 0.96);
+        float fr = diagrid(vL);
+        float ndl = max(dot(N, envSunL), 0.0);
+        vec3 fc = vec3(0.86, 0.80, 0.68) * (envAmbC * 1.1 + envSunC * ndl) + envSunC * pow(max(dot(N, normalize(envSunL + Vd)), 0.0), 60.0) * 0.8;
+        gl_FragColor = vec4(mix(c, fc, fr), max(a, fr));
+      #elif PART == 2
+        if (!wg) discard;
+        float cv = abs(dot(N, Vd)), F = 0.04 + 0.96 * pow(1.0 - cv, 5.0);
+        vec3 R = reflect(-Vd, N);
+        if (gl_FrontFacing) {
+          vec3 c = mix(vec3(0.012, 0.02, 0.03), envRefl(R) * 1.2, F);
+          gl_FragColor = vec4(c, clamp(0.30 + 0.65 * F, 0.0, 0.97));
+        } else {
+          gl_FragColor = vec4(mix(vec3(0.02, 0.025, 0.03), vec3(0.25, 0.22, 0.2), F), 0.08 + 0.5 * F);
+        }
+      #else
+        if (g > 0.45 && !body) discard;
+        if (wg) discard;
+        if (!gl_FrontFacing) {
+          if (vL.z < ${f(DOOR_Z + 0.5)}) discard;
+          // 窓の内側の縁（本体の部屋から窓ごしに見える外板の裏）
+          gl_FragColor = vec4(vec3(0.20, 0.17, 0.14) * (0.7 + 0.3 * max(-N.y, 0.0)), 1.0); return;
+        }
+        float aa = fwidth(vL.y) + 1e-3;
+        vec3 base = vec3(0.90, 0.91, 0.93);
+        float boot = -10.5 + 0.02 * (vL.z - 40.0);
+        float lower = smoothstep(boot + aa, boot - aa, vL.y);
+        base = mix(base, vec3(0.16, 0.18, 0.23), lower);
+        float metal = 0.0, shin = 220.0, ks = 0.06, gloss = 0.55;
+        vec3 emis = vec3(0.0);
+        // 金の細い線（喫水の上と、1階と2階の間）、継ぎ目の縁、窓枠
+        float pin = lineAA(vL.y - boot - 0.35, 0.07);
+        if (body) pin = max(pin, lineAA(vL.y - 10.5, 0.09) * step(vL.z, ${f(WIN1_Z1)}));
+        float trim = 1.0 - smoothstep(0.32, 0.45, abs(g));
+        if (body && w > -0.35) { base = vec3(0.05, 0.055, 0.065); shin = 150.0; ks = 0.08; }
+        base = mix(base, vec3(0.95, 0.74, 0.40), pin);
+        metal = max(pin, trim);
+        base = mix(base, vec3(0.92, 0.90, 0.86), trim);
+        // 外板の継ぎ目（うっすら）
+        if (body || g < -0.5) base *= 1.0 - 0.10 * gridLine(vec2(vL.z, vL.y), 9.0, 0.015) * (1.0 - metal);
+        // 窓の下の灯りの線（夜にきれい）
+        if (body) emis += vec3(0.55, 0.85, 1.0) * lineAA(vL.y - 2.35, 0.05) * step(vL.z, 224.0) * 1.6;
+        float ndl = max(dot(N, envSunL), 0.0);
+        vec3 H = normalize(envSunL + Vd);
+        vec3 tint = mix(vec3(ks), base, metal);
+        vec3 fill = vec3(0.12, 0.125, 0.14) + envAmbC * 0.35 * max(-N.y, 0.0) + envAmbC * 0.25;
+        vec3 c = base * (envAmbC * (0.55 + 0.45 * N.y) + fill + envSunC * ndl) * (1.0 - metal * 0.85);
+        c += envSunC * (pow(max(dot(N, H), 0.0), shin) * (shin + 8.0) / 25.0 + pow(max(dot(N, H), 0.0), 18.0) * 0.08) * ndl * tint;
+        float F = mix(0.04, 1.0, pow(1.0 - max(dot(N, Vd), 0.0), 5.0));
+        c += envRefl(reflect(-Vd, N)) * gloss * mix(vec3(F), base, metal);
+        // 金属の細かいきらめき（光の当たる所）
+        c += envSunC * step(0.995, sh31(floor(vL * 9.0))) * pow(max(dot(N, H), 0.0), 8.0) * ndl * 0.25 * (1.0 - lower);
+        gl_FragColor = vec4(c + emis, 1.0);
+      #endif
+    }`;
+  // ガラスの球の内側の金属（入り江の壁と、ビーチの上のひさし）: チークの羽目板と白い壁、継ぎ目に沿った金の縁と灯り
+  const SHELLIN_FS = COMMON + SKY + SHAPE + DOMELIGHT + GRIDLINE + `
+    varying vec3 vL, vN;
+    void main() {
+      if (vL.z > ${f(DOOR_Z - 0.02)}) discard;
+      float g = glassG(vL);
+      if (g > 0.45 || vL.y < sandY(vL.z) - 0.6) discard;
+      vec3 N = normalize(vN), Vd = normalize(camL - vL);
+      vec3 base; float shin = 30.0, ks = 0.04, metal = 0.0;
+      vec3 emis = vec3(0.0);
+      if (N.y < -0.35) {
+        // ひさしの裏: チークの羽目板
+        float sl = fract(vL.x / 0.42);
+        base = mix(vec3(0.50, 0.33, 0.19), vec3(0.16, 0.10, 0.06), smoothstep(0.82, 0.88, sl));
+        base *= 0.9 + 0.15 * svn(vec2(vL.x * 3.0, vL.z * 0.4));
+      } else {
+        base = vec3(0.93, 0.91, 0.87) * (1.0 - 0.15 * gridLine(vec2(vL.z + vL.x, vL.y), 4.0, 0.02));
+      }
+      float trim = 1.0 - smoothstep(0.30, 0.45, abs(g));
+      base = mix(base, vec3(0.95, 0.74, 0.40), trim); metal = trim;
+      // 継ぎ目の少し手前に、間接照明の光の帯
+      float led = (1.0 - smoothstep(0.0, 0.12, abs(g + 0.85))) * step(vL.y, sandY(vL.z) + 30.0) * step(sandY(vL.z) + 0.5, vL.y);
+      emis += vec3(1.0, 0.80, 0.55) * led * (0.8 + 1.6 * (1.0 - dayK));
+      vec3 dif, spc;
+      domeLight(vL, N, Vd, shin, dif, spc);
+      vec3 c = base * dif * (1.0 - metal) + spc * mix(vec3(ks), base, metal);
+      c += skyCol(reflect(-Vd, N)) * metal * base * 0.6;
+      gl_FragColor = vec4(waterTint(c + emis, vL), 1.0);
     }`;
   // 球の中の床（砂とガラス）
   const BED_VS = `
@@ -340,82 +866,78 @@
     varying vec3 vL, vN;
     varying float vG;
     void main() { vL = position; vN = normal; vG = ex; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
-  const BED_FS = COMMON + SKY + BODYGL + DOMEGL + COL.GL.CAUSTIC + `
+  const BED_FS = COMMON + SKY + SHAPE + DOMELIGHT + COL.GL.CAUSTIC + GRIDLINE + DIAGRID + `
     varying vec3 vL, vN;
     varying float vG;
     void main() {
-      if (inBody(vL)) discard;
+      if (vL.z > ${f(DOOR_Z)}) discard;
       #ifdef GLASS
-        if (vG < 0.5) discard;
-        if (vL.y > 0.05) { gl_FragColor = domeGlass(vL, normalize(vN)); return; }   // 水より上の殻は、天井と同じガラス
+        if (vG < 0.5 || inDomeK < 0.5 || vL.y > 0.05) discard;
         vec3 d = vL - camL;
         float dist = length(d) + 1e-3;
         float path = wmode > 1.5 ? dist : min(dist, -vL.y / max(0.05, -d.y / dist));
         float a = clamp(1.0 - exp(-path * 0.016), 0.12, 0.85);
-        vec2 g = abs(fract(vL.xz / 7.5 - 0.5) - 0.5) * 7.5;
-        float fw = max(fwidth(vL.x), fwidth(vL.z)) + 1e-4;
-        float fr = (1.0 - smoothstep(0.12, 0.12 + fw * 1.5, min(g.x, g.y))) * clamp(0.5 / fw, 0.0, 1.0);
-        vec3 metal = waterTint(vec3(0.50, 0.55, 0.60) * (skyAmbC * 0.9 + skySunC * 0.3), vL);
+        float fr = diagrid(vL);
+        vec3 metal = waterTint(vec3(0.62, 0.58, 0.50) * (skyAmbC * 0.9 + skySunC * 0.3), vL);
         gl_FragColor = vec4(mix(wfogC * 0.9, metal, fr), max(a, fr));
       #else
         if (vG > 0.5) discard;
-        vec3 N = normalize(vN);
+        vec3 N = normalize(vN), Vd = normalize(camL - vL);
         float y = vL.y;
+        float dk = clamp(1.0 - length(fwidth(vL)) * 4.0, 0.0, 1.0);
         float n1 = svn(vL.xz * 0.35), n2 = svn(vL.xz * 2.1);
-        vec3 sand = mix(vec3(0.95, 0.88, 0.72), vec3(0.85, 0.78, 0.63), n1) * (0.92 + 0.12 * n2);
+        vec3 sand = mix(vec3(0.86, 0.80, 0.68), vec3(0.76, 0.69, 0.56), n1) * (0.93 + 0.10 * n2 * dk);
         float rip = sin(vL.x * 1.7 + sin(vL.z * 0.45) * 2.0 + n1 * 3.0);
         sand *= 1.0 + 0.05 * rip * (1.0 - smoothstep(-0.6, -0.2, y));
-        float wet = 1.0 - smoothstep(0.0, 0.5, y);
-        sand = mix(sand, sand * vec3(0.72, 0.70, 0.66), wet * 0.7);
-        sand = mix(sand, vec3(0.50, 0.56, 0.52), (1.0 - smoothstep(-22.0, -6.0, y)) * 0.6);
-        sand = mix(sand, vec3(0.55, 0.58, 0.62), smoothstep(0.28, 0.45, vG));         // ガラスとの境の金属の縁
-        vec3 light = skyAmbC * (0.62 + 0.25 * N.y) + skySunC * max(dot(N, skySunL), 0.0) * 0.8;
+        float wet = 1.0 - smoothstep(0.0, 0.55, y);
+        sand = mix(sand, sand * vec3(0.70, 0.68, 0.64), wet * 0.75);
+        sand = mix(sand, vec3(0.52, 0.58, 0.55), (1.0 - smoothstep(-22.0, -6.0, y)) * 0.55);
+        sand = mix(sand, vec3(0.62, 0.58, 0.50), smoothstep(0.28, 0.45, vG));        // ガラスとの境の金の縁
+        vec3 dif, spc;
+        domeLight(vL, N, Vd, 40.0, dif, spc);
+        vec3 c = sand * dif * 0.82;
+        // 乾いた砂のきらめき・濡れた砂の照り返し
+        float sp = step(0.992, sh21(floor(vL.xz * 22.0))) * dk * (1.0 - wet);
+        c += skySunC * sp * pow(max(dot(reflect(-Vd, N), skySunL), 0.0), 4.0) * 1.5 * domeVis(vL + N * 0.1, skySunL);
+        c += spc * wet * 0.6;
         if (y < 0.0) {
           float ck = smoothstep(0.0, 1.0, -y) * exp(y / 18.0);
-          light += skySunC * caustic(vL.xz / 9.0, time * 0.7) * ck * 0.9;
+          c += skySunC * caustic(vL.xz / 9.0, time * 0.7) * ck * 0.9 * domeVis(vL, skySunL) * sand;
         }
-        gl_FragColor = vec4(waterTint(sand * light, vL), 1.0);
+        // 波打ちぎわの泡
+        float foam = (1.0 - smoothstep(0.0, 0.25, abs(y - 0.02 - 0.06 * sin(time * 1.3 + vL.x * 0.3)))) * (0.5 + 0.5 * svn(vL.xz * 3.0 + time * 0.4));
+        c = mix(c, (skyAmbC + skySunC * 0.6) * 1.05, foam * 0.6);
+        gl_FragColor = vec4(waterTint(c, vL), 1.0);
       #endif
-    }`;
-  // ガラスの球の天井（上半分。中からも外からも見える）
-  const DOME_FS = COMMON + SKY + BODYGL + DOMEGL + `
-    varying vec3 vL, vN;
-    varying float vG;
-    void main() {
-      if (inBody(vL)) discard;
-      gl_FragColor = domeGlass(vL, normalize(vN));
-    }`;
-  // 外から見たガラスの球の下半分
-  const GLASSOUT_FS = COMMON + BODYGL + `
-    varying vec3 vL, vN;
-    varying float vG;
-    void main() {
-      if (inBody(vL)) discard;
-      vec3 N = normalize(vN), Vd = normalize(camL - vL);
-      float fres = pow(1.0 - abs(dot(N, Vd)), 3.0);
-      vec3 c = mix(vec3(0.02, 0.10, 0.15), envAmbC * 1.2 + envSunC * 0.2, fres);
-      gl_FragColor = vec4(c, 0.25 + 0.45 * fres);
     }`;
   // 海面（上からも下からも見える）
   const WATER_VS = `
     varying vec3 vL;
     void main() { vL = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
-  const WATER_FS = COMMON + SKY + BODYGL + `
+  const WATER_FS = COMMON + SKY + SHAPE + DOMELIGHT + `
     varying vec3 vL;
     void main() {
-      if (inBody(vL)) discard;
+      if (vL.z > ${f(DOOR_Z)}) discard;
       vec3 d = normalize(vL - camL);
       vec2 p = vL.xz; float t = time;
-      float gx = 0.06 * cos(p.x * 0.35 + t * 1.1) + 0.04 * cos((p.x + p.y) * 0.61 - t * 1.6) + 0.02 * cos(p.x * 1.7 - p.y * 0.9 + t * 2.3);
-      float gz = 0.06 * cos(p.y * 0.29 - t * 0.9) + 0.04 * cos((p.x + p.y) * 0.61 - t * 1.6) + 0.02 * cos(p.y * 1.9 + p.x * 0.7 - t * 2.0);
+      float gx = 0.06 * cos(p.x * 0.35 + t * 1.1) + 0.04 * cos((p.x + p.y) * 0.61 - t * 1.6) + 0.02 * cos(p.x * 1.7 - p.y * 0.9 + t * 2.3) + 0.012 * cos(p.x * 4.1 + p.y * 3.3 - t * 3.1);
+      float gz = 0.06 * cos(p.y * 0.29 - t * 0.9) + 0.04 * cos((p.x + p.y) * 0.61 - t * 1.6) + 0.02 * cos(p.y * 1.9 + p.x * 0.7 - t * 2.0) + 0.012 * cos(p.y * 4.7 - p.x * 2.9 + t * 2.7);
       vec3 n = normalize(vec3(-gx, 1.0, -gz));
       vec3 c; float a;
+      float depth = -sandY(vL.z);
       if (camL.y > 0.0) {
         float cosv = max(dot(-d, n), 0.0);
         float fres = 0.02 + 0.98 * pow(1.0 - cosv, 5.0);
         vec3 r = reflect(d, n); r.y = abs(r.y);
-        c = mix(wfogC * 0.55, skyCol(r), fres) + skySunC * pow(max(dot(r, skySunL), 0.0), 400.0) * 3.0;
-        a = mix(0.22, 1.0, fres);
+        float sh = domeVis(vL + vec3(0.0, 0.1, 0.0), skySunL);
+        vec3 rc = skyCol(r) * (0.35 + 0.65 * domeVis(vL + vec3(0.0, 0.1, 0.0), r));
+        vec3 deep = mix(vec3(0.10, 0.62, 0.62), wfogC * 0.55, smoothstep(0.5, 7.0, depth));
+        c = mix(deep * (skyAmbC + skySunC * 0.5), rc, fres) + skySunC * pow(max(dot(r, skySunL), 0.0), 600.0) * 4.0 * sh;
+        c += skySunC * step(0.82, svn(p * 6.0 + t * vec2(0.7, 0.4)) * svn(p * 11.0 - t * 0.5)) * pow(max(dot(r, skySunL), 0.0), 18.0) * 0.8 * sh;
+        a = mix(mix(0.12, 0.35, smoothstep(0.3, 6.0, depth)), 1.0, fres);
+        float foam = (1.0 - smoothstep(0.0, 0.5, depth - 0.05 * sin(t * 1.3 + vL.x * 0.3))) * (0.45 + 0.55 * svn(p * 2.5 + t * 0.3));
+        c = mix(c, (skyAmbC + skySunC * 0.7) * 1.1, foam * 0.7); a = max(a, foam * 0.8);
+        if (inDomeK < 0.5) a = max(a, 0.35);
       } else {
         float win = smoothstep(0.62, 0.72, d.y + 0.05 * gx);
         vec3 sky = skyCol(normalize(vec3(d.x * 0.6, max(d.y, 0.3), d.z * 0.6))) * 1.1;
@@ -424,14 +946,17 @@
       }
       gl_FragColor = vec4(c, a);
     }`;
-  const WIN_FS = COMMON + `
+  // ガラス（後ろの壁の窓・手すり・エレベーターの筒）
+  const WIN_FS = COMMON + SKY + ENVREFL + `
     varying vec3 vL, vN, vC;
     varying float vS;
     void main() {
       vec3 N = normalize(vN), Vd = normalize(camL - vL);
-      float fres = pow(1.0 - abs(dot(N, Vd)), 3.0);
-      vec3 c = mix(vec3(0.10, 0.16, 0.22), vec3(0.60, 0.75, 0.90), fres);
-      gl_FragColor = vec4(c, 0.08 + 0.42 * fres);
+      float cv = abs(dot(N, Vd)), F = 0.04 + 0.96 * pow(1.0 - cv, 5.0);
+      vec3 R = reflect(-Vd, N * sign(dot(N, Vd)));
+      vec3 env = vL.z > ${f(DOOR_Z + 0.3)} ? vec3(0.30, 0.27, 0.23) : skyCol(R) * 0.8;
+      vec3 c = mix(vec3(0.03, 0.04, 0.05), env, F);
+      gl_FragColor = vec4(c, 0.06 + 0.6 * F);
     }`;
   // ホログラム（重ねて光らせる）
   const HOLO_FS = COMMON + `
@@ -448,8 +973,12 @@
     uniform float engineK;
     varying vec3 vL, vN, vC;
     varying float vS;
-    void main() { gl_FragColor = vec4(vC * (0.4 + 2.2 * engineK) * (0.9 + 0.1 * sin(time * 40.0 + vL.x)), 1.0); }`;
-  // 1階の植物とサンゴ（city.js の木とサンゴの形を使う。光は 1階の空 か 室内）
+    void main() {
+      float r = length(vL.xy - vec2(sign(vL.x) * ${f(ENG.x)}, ${f(ENG.y)}));
+      float core = 1.0 - smoothstep(0.0, 6.5, r);
+      gl_FragColor = vec4(vC * (0.4 + 2.4 * engineK) * (0.6 + 0.8 * core) * (0.9 + 0.1 * sin(time * 40.0 + vL.x)), 1.0);
+    }`;
+  // 球の中・部屋の植物とサンゴ（city.js の木とサンゴの形を使う。光は 球の空 か 室内）
   const FLORA_VS = `
     uniform float time;
     varying vec3 vL, vN, vCol;
@@ -469,7 +998,7 @@
       vUv = uv;
       gl_Position = projectionMatrix * modelViewMatrix * lp;
     }`;
-  const FLORA_FS = COMMON + COL.GL.CAUSTIC + `
+  const FLORA_FS = COMMON + SHAPE + DOMELIGHT + COL.GL.CAUSTIC + `
     uniform sampler2D leafMap;
     uniform float lmode;
     varying vec3 vL, vN, vCol;
@@ -505,15 +1034,16 @@
         else col *= mix(1.0, 0.55 + 0.9 * (tn3(q * 2.2) * 0.6 + tn3(q * 6.5) * 0.4), k);
       }
       vec3 Ld = lmode > 0.5 ? normalize(vec3(0.3, 1.0, 0.2)) : skySunL;
-      vec3 amb = lmode > 0.5 ? vec3(0.62, 0.66, 0.72) : skyAmbC;
-      vec3 sc = lmode > 0.5 ? vec3(0.30, 0.28, 0.25) : skySunC;
+      vec3 amb = lmode > 0.5 ? vec3(0.42, 0.40, 0.36) : skyAmbC;
+      vec3 sc = lmode > 0.5 ? vec3(0.55, 0.46, 0.34) : skySunC;
+      float sh = lmode > 0.5 ? 1.0 : (skySunL.y > 0.0 ? domeVis(vL + N * 0.1, skySunL) : 0.0);
       float ndl = dot(N, Ld);
-      vec3 light = amb * (0.70 + 0.30 * N.y) + sc * mix(max(ndl, 0.0), 0.25 + 0.75 * max(ndl * 0.7 + 0.3, 0.0), leaf);
-      light += leaf * sc * pow(max(dot(normalize(vL - camL), Ld), 0.0), 3.0) * 0.6 * vec3(1.0, 1.1, 0.7);
+      vec3 light = amb * (0.70 + 0.30 * N.y) + sc * mix(max(ndl, 0.0), 0.25 + 0.75 * max(ndl * 0.7 + 0.3, 0.0), leaf) * sh;
+      light += leaf * sc * pow(max(dot(normalize(vL - camL), Ld), 0.0), 3.0) * 0.6 * vec3(1.0, 1.1, 0.7) * sh;
       if (vL.y < -0.1 && lmode < 0.5) {
         float dpt = -vL.y;
         float ck = smoothstep(0.1, 1.0, dpt) * exp(-dpt / 16.0) * clamp(1.0 - length(fwidth(vL)) * 2.0, 0.0, 1.0);
-        light += sc * caustic(vL.xz / 9.0, time * 0.7) * ck * 0.7;
+        light += sc * caustic(vL.xz / 9.0, time * 0.7) * ck * 0.7 * sh;
       }
       gl_FragColor = vec4(waterTint(col * light, vL), 1.0);
     }`;
@@ -569,110 +1099,706 @@
   }
   SK.material = shipMaterial;
   SK.VS = VS; SK.FS = FS; SK.HOLO_FS = HOLO_FS;
+  SU.chandP = { value: new THREE.Vector3(0, 14, 51) };
 
-  // ================= 船体 =================
-  const WHITE = [0.86, 0.88, 0.91], PEARL = [0.80, 0.84, 0.90], NAVY = [0.10, 0.16, 0.30], DARK = [0.12, 0.13, 0.16];
-  const hullCol = function (y) { return (y > BY + 9.2 && y < BY + 11.8) ? NAVY : y < BY - 2 ? [0.68, 0.72, 0.78] : WHITE; };
+  // ================= 外の殻（ドームと本体をつないだ一枚の面） =================
+  //  半径の表から、位置と法線（外向き）を作る。金属・ガラスの球・窓ガラスの3つで、同じ頂点を使う（描く範囲は index で分ける）
+  function buildHullGeos() {
+    const NZ = ZS.length, NJ = NTH + 1, pos = new Float32Array(NZ * NJ * 3), nrm = new Float32Array(NZ * NJ * 3);
+    const P = function (i, j) {
+      i = clamp(i, 0, NZ - 1);
+      const jj = ((j % NTH) + NTH) % NTH, z = ZS[i], th = jj / NTH * TAU, r = RU[i * NTH + jj], yc = centerY(z);
+      return [r * Math.sin(th), yc + r * Math.cos(th), z];
+    };
+    for (let i = 0; i < NZ; i++) for (let j = 0; j < NJ; j++) {
+      const p = P(i, j), k = (i * NJ + j) * 3;
+      const du = V.sub(P(i, j + 1), P(i, j - 1)), dv = V.sub(P(i + 1, j), P(i - 1, j));
+      let n = V.cross(du, dv);
+      const out = [p[0], p[1] - centerY(ZS[i]), 0];
+      if (V.len(n) < 1e-8) n = [0, 0, i < NZ / 2 ? -1 : 1];
+      else { n = V.norm(n); if (V.dot(n, out) < 0 || (V.len(out) < 1e-6 && n[2] * (i < NZ / 2 ? -1 : 1) < 0)) n = V.mul(n, -1); }
+      pos[k] = p[0]; pos[k + 1] = p[1]; pos[k + 2] = p[2];
+      nrm[k] = n[0]; nrm[k + 1] = n[1]; nrm[k + 2] = n[2];
+    }
+    const posA = new THREE.BufferAttribute(pos, 3), nrmA = new THREE.BufferAttribute(nrm, 3);
+    const make = function (z0, z1) {
+      const idx = [];
+      for (let i = 0; i + 1 < NZ; i++) {
+        if (ZS[i + 1] < z0 || ZS[i] > z1) continue;
+        for (let j = 0; j < NTH; j++) {
+          const a = i * NJ + j, b = (i + 1) * NJ + j, c = (i + 1) * NJ + j + 1, d = i * NJ + j + 1;
+          [[a, b, c], [a, c, d]].forEach(function (t) {
+            const A = [pos[t[0] * 3], pos[t[0] * 3 + 1], pos[t[0] * 3 + 2]], B = [pos[t[1] * 3], pos[t[1] * 3 + 1], pos[t[1] * 3 + 2]], C = [pos[t[2] * 3], pos[t[2] * 3 + 1], pos[t[2] * 3 + 2]];
+            const fn = V.cross(V.sub(B, A), V.sub(C, A));
+            if (V.len(fn) < 1e-10) return;
+            const avg = [nrm[t[0] * 3] + nrm[t[1] * 3] + nrm[t[2] * 3], nrm[t[0] * 3 + 1] + nrm[t[1] * 3 + 1] + nrm[t[2] * 3 + 1], nrm[t[0] * 3 + 2] + nrm[t[1] * 3 + 2] + nrm[t[2] * 3 + 2]];
+            if (V.dot(fn, avg) >= 0) idx.push(t[0], t[1], t[2]); else idx.push(t[0], t[2], t[1]);
+          });
+        }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', posA); g.setAttribute('normal', nrmA); g.setIndex(idx);
+      g.computeBoundingSphere();
+      return g;
+    };
+    return { hull: make(-1e9, 1e9), glass: make(-1e9, SEAM.z1 + 2), win: make(WIN_Z0 - 2, SCREEN_Z1 + 2) };
+  }
 
-  // ---- ガラスの球: 中の床（砂・ガラス）、外から見た下半分、天井（上半分）----
+  // ---- ガラスの球の内側（金属の所だけ描く）と、球の中の床（砂・ガラス）----
   //  (u, w) の格子: x = u·SA·√(1−w²), z = SZC + w·SC。u = ±1 が赤道（y = SYC）
   function buildDome() {
-    const NU = 110, NW = 130, Pin = [], Pout = [], Pup = [];
+    const NU = 110, NW = 130, Pin = [], Pa = [], Pb = [];
     for (let i = 0; i <= NU; i++) {
       const a = [], b = [], c = [];
       for (let j = 0; j <= NW; j++) {
         const u = -1 + 2 * i / NU, w = -1 + 2 * j / NW, k = Math.sqrt(Math.max(0, 1 - w * w));
         const x = u * SA * k, z = SZC + w * SC;
         a.push([x, floorY(x, z), z]);
-        const r = Math.sqrt(Math.max(0, 1 - (u * u * k * k + w * w)));
-        b.push([u * (SA + 0.6) * k, SYC - (SB + 0.6) * r, SZC + w * (SC + 0.6)]);
-        c.push([x, SYC + SB * r, z]);
       }
-      Pin.push(a); Pout.push(b); Pup.push(c);
+      Pin.push(a);
     }
-    const bed = new MB(), out = new MB(), up = new MB();
+    // 内側の金属: 前の方（z > 8）だけ。上半分と下半分
+    const W0 = (8 - SZC) / SC, NW2 = 60;
+    for (let i = 0; i <= NU; i++) {
+      const a = [], b = [];
+      for (let j = 0; j <= NW2; j++) {
+        const u = -1 + 2 * i / NU, w = W0 + (1 - W0) * j / NW2, k = Math.sqrt(Math.max(0, 1 - w * w));
+        const x = u * SA * k, z = SZC + w * SC, r = Math.sqrt(Math.max(0, 1 - (u * u * k * k + w * w)));
+        a.push([x, SYC + SB * r, z]); b.push([x, SYC - SB * r, z]);
+      }
+      Pa.push(a); Pb.push(b);
+    }
+    const bed = new MB(), inA = new MB(), inB = new MB();
     bed.grid(Pin, 1, { col: [1, 1, 1], sty: 0, ex: function (i, j, p) { return glassK(p[0], p[2]); }, fallback: [0, 1, 0], want: [0, 1, 0] });
-    out.grid(Pout, 1, { col: [1, 1, 1], sty: 0, ex: function () { return 1; }, fallback: [0, -1, 0], want: [0, -1, 0] });
-    up.grid(Pup, 1, { col: [1, 1, 1], sty: 0, ex: function () { return 1; }, fallback: [0, 1, 0], want: [0, 1, 0] });
-    return { bed: bed, out: out, up: up };
+    inA.grid(Pa, 1, { col: [1, 1, 1], sty: 0, fallback: [0, -1, 0], want: [0, -1, 0] });
+    inB.grid(Pb, 1, { col: [1, 1, 1], sty: 0, fallback: [0, 1, 0], want: [0, 1, 0] });
+    // 内向きの法線にそろえる（中心の方を向く）
+    [inA, inB].forEach(function (m) {
+      for (let k = 0; k < m.n.length; k += 3) {
+        const x = m.p[k], y = m.p[k + 1], z = m.p[k + 2], gx = x / (SA * SA), gy = (y - SYC) / (SB * SB), gz = (z - SZC) / (SC * SC), l = Math.hypot(gx, gy, gz) || 1;
+        m.n[k] = -gx / l; m.n[k + 1] = -gy / l; m.n[k + 2] = -gz / l;
+      }
+      for (let k = 0; k < m.p.length; k += 9) {
+        const A = [m.p[k], m.p[k + 1], m.p[k + 2]], B = [m.p[k + 3], m.p[k + 4], m.p[k + 5]], C = [m.p[k + 6], m.p[k + 7], m.p[k + 8]];
+        const fn = V.cross(V.sub(B, A), V.sub(C, A)), nn = [m.n[k] + m.n[k + 3] + m.n[k + 6], m.n[k + 1] + m.n[k + 4] + m.n[k + 7], m.n[k + 2] + m.n[k + 5] + m.n[k + 8]];
+        if (V.dot(fn, nn) < 0) for (let q = 0; q < 3; q++) { const t = m.p[k + 3 + q]; m.p[k + 3 + q] = m.p[k + 6 + q]; m.p[k + 6 + q] = t; const tn = m.n[k + 3 + q]; m.n[k + 3 + q] = m.n[k + 6 + q]; m.n[k + 6 + q] = tn; }
+      }
+    });
+    inA.p = inA.p.concat(inB.p); inA.n = inA.n.concat(inB.n); inA.c = inA.c.concat(inB.c); inA.s = inA.s.concat(inB.s); inA.e = inA.e.concat(inB.e);
+    return { bed: bed, shellIn: inA };
   }
 
-  // ---- 本体: 外の面（窓・自動ドアの穴あき）、内の壁、1階と2階の床と天井、屋根と底 ----
-  function buildBody(out, inn, glass) {
-    const N = 400, pts = [], nrm = [];
-    for (let i = 0; i < N; i++) pts.push(eggPoint(i / N * TAU, 0));
-    for (let i = 0; i < N; i++) {
-      const a = pts[(i + N - 1) % N], b = pts[(i + 1) % N], t = [b[0] - a[0], b[1] - a[1]];
-      let n = [t[1], -t[0]];
-      const l = Math.hypot(n[0], n[1]) || 1; n = [n[0] / l, n[1] / l];
-      const p = pts[i];
-      if (n[0] * p[0] + n[1] * (p[1] - BODY.zc) < 0) n = [-n[0], -n[1]];
-      nrm.push(n);
-    }
-    const at = function (i, d, y) { const p = pts[i % N], n = nrm[i % N]; return [p[0] - n[0] * d, y, p[1] - n[1] * d]; };
-    const outN = function (i) { return [nrm[i % N][0], 0, nrm[i % N][1]]; };
-    const mid = function (i) { const a = pts[i % N], b = pts[(i + 1) % N]; return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; };
-    const isDoor = function (i) { const m = mid(i); return Math.abs(m[0]) < 3.2 && m[1] < BODY.zc; };
-    const rear = function (i) { const m = mid(i); return m[1] < BODY.zc - 40 && Math.abs(m[0]) < 46; };
-    const win1 = function (i) { return !rear(i) && !isDoor(i) && (i % 6) !== 0; };          // 1階の窓（ガラスの球に面した後ろは壁）
-    const win2 = function (i) { return (i % 6) !== 0; };                                    // 2階の窓（後ろは球を見下ろす展望窓）
-    const W1 = [BY + 3, BY + 8.5], W2 = [BY + 12, BY + 18];            // 1階・2階の窓の帯
-    const prof = [[26, BODY.y0], [10, BY - 6.5], [3, BY - 3], [0.7, FL1], [0.9, W1[0]], [1.2, DOOR_TOP], [1.4, W1[1]], [1.5, CE1 + 0.5], [1.5, W2[0]],
-                  [1.9, W2[1]], [1.95, CE2 + 0.2], [3.5, ROOF - 0.6], [6, ROOF]];
-    const ys = [FL1, W1[0], DOOR_TOP, W1[1], CE1, FL2, W2[0], W2[1], CE2];
-    const band = function (ya, yb, lo, hi) { return ya >= lo - 1e-3 && yb <= hi + 1e-3; };
-    const dOut = function (y) {
-      for (let k = 0; k + 1 < prof.length; k++) if (y >= prof[k][1] - 1e-6 && y <= prof[k + 1][1] + 1e-6) {
-        const t = (y - prof[k][1]) / Math.max(1e-6, prof[k + 1][1] - prof[k][1]);
-        return prof[k][0] + (prof[k + 1][0] - prof[k][0]) * t;
-      }
-      return prof[0][0];
-    };
-    const IN = BODY.inset, JAMB = [0.6, 0.62, 0.66];
-    // 窓やドアの縁（内の壁と外の面のすき間をふさぐ）
-    const sill = function (i, y, down) { inn.quad(at(i, IN, y), at(i + 1, IN, y), at(i + 1, dOut(y), y), at(i, dOut(y), y), JAMB, 1, [0, down ? -1 : 1, 0]); };
-    const side = function (q, i, lo, hi) {
-      const tg = V.norm(V.sub(at(q + 1, 0, 0), at(q - 1 + N, 0, 0)));
-      inn.quad(at(q, IN, lo), at(q, dOut(lo), lo), at(q, dOut(hi), hi), at(q, IN, hi), JAMB, 1, q === i ? tg : V.mul(tg, -1));
-    };
-    for (let i = 0; i < N; i++) {
-      const i1 = i + 1, w1 = win1(i), w2 = win2(i), dr = isDoor(i);
-      for (let k = 0; k + 1 < prof.length; k++) {
-        const ya = prof[k][1], yb = prof[k + 1][1];
-        if ((w1 && band(ya, yb, W1[0], W1[1])) || (w2 && band(ya, yb, W2[0], W2[1])) || (dr && band(ya, yb, FL1, DOOR_TOP))) continue;
-        const a = at(i, prof[k][0], ya), b = at(i1, prof[k][0], ya), c = at(i1, prof[k + 1][0], yb), d = at(i, prof[k + 1][0], yb);
-        const flat = Math.abs(prof[k + 1][0] - prof[k][0]) > 1.2 * Math.abs(yb - ya);
-        out.quad(a, b, c, d, hullCol((ya + yb) / 2), 3, flat ? [0, ya < BY ? -1 : 1, 0] : V.add(outN(i), [0, 0.2, 0]));
-      }
-      for (let k = 0; k + 1 < ys.length; k++) {
-        if ((w1 && (k === 1 || k === 2)) || (w2 && k === 6) || (dr && (k === 0 || k === 1))) continue;
-        const col = (k >= 5) ? [0.86, 0.88, 0.91] : (mid(i)[1] > 172 ? [0.52, 0.54, 0.58] : [0.86, 0.88, 0.91]);
-        inn.quad(at(i, IN, ys[k]), at(i1, IN, ys[k]), at(i1, IN, ys[k + 1]), at(i, IN, ys[k + 1]), col, 1, V.mul(outN(i), -1));
-      }
-      [[w1, W1[0], W1[1], win1], [w2, W2[0], W2[1], win2]].forEach(function (W) {
-        if (!W[0]) return;
-        const gd = (IN + dOut(W[1])) / 2;
-        glass.quad(at(i, gd, W[1]), at(i1, gd, W[1]), at(i1, gd, W[2]), at(i, gd, W[2]), [1, 1, 1], 0, outN(i));
-        sill(i, W[1], false); sill(i, W[2], true);
-        if (!W[3](i - 1 + N)) side(i, i, W[1], W[2]);
-        if (!W[3](i1)) side(i1, i, W[1], W[2]);
+  // ================= 本体の部屋（床・天井・外板の内側の壁・前の端の壁）と、後ろの壁（ビーチ側の外壁と部屋の側） =================
+  const IVORY = [0.93, 0.91, 0.87], GOLD = [0.95, 0.74, 0.40], CEIL = [0.95, 0.94, 0.91], BLACK_L = [0.025, 0.025, 0.03];
+  function buildDecks(mb) {
+    [[1, FL1, CE1, Z1_END], [2, FL2, CE2, Z2_END]].forEach(function (D) {
+      const fl = D[1], ce = D[2], zEnd = D[3], zs = [];
+      for (let z = IN_Z; z < zEnd - 0.2; z += 1.0) zs.push(z);
+      zs.push(zEnd);
+      const NX = 44, NWL = 18, F = [], C = [], WR = [], WL = [];
+      zs.forEach(function (z) {
+        const topI = deckTop(z), xf = xIn(fl, z), yTop = Math.min(ce, topI), xc = topI > ce + 0.05 ? xIn(ce, z) : 0;
+        const rf = [], rc = [], rr = [], rl = [];
+        for (let k = 0; k <= NX; k++) { const s = -1 + 2 * k / NX; rf.push([s * xf, fl, z]); rc.push([s * xc, ce, z]); }
+        const p0 = secPhi(fl, z, HT), p1 = topI > ce + 0.05 ? secPhi(yTop, z, HT) : Math.PI / 2;
+        for (let k = 0; k <= NWL; k++) { const pt = secPoint(p0 + (p1 - p0) * k / NWL, z, HT); rr.push([pt[0], pt[1], z]); rl.push([-pt[0], pt[1], z]); }
+        F.push(rf); C.push(rc); WR.push(rr); WL.push(rl);
       });
-      if (dr) {
-        sill(i, DOOR_TOP, true);
-        if (!isDoor(i - 1 + N)) side(i, i, FL1, DOOR_TOP);
-        if (!isDoor(i1)) side(i1, i, FL1, DOOR_TOP);
+      mb.grid(F, 1, { col: [1, 1, 1], sty: 5, want: [0, 1, 0] });
+      mb.grid(C, 1, { col: CEIL, sty: 22, want: [0, -1, 0] });
+      mb.grid(WR, 1, { col: IVORY, sty: 21, want: [-1, -0.3, 0] });
+      mb.grid(WL, 1, { col: IVORY, sty: 21, want: [1, -0.3, 0] });
+      // 前の端の壁（1階は格納庫の発進口、2階はブリッジの足もと）
+      const top = Math.min(ce, deckTop(zEnd)), Pc = [];
+      for (let k = 0; k <= 12; k++) { const y = fl + (top - fl) * k / 12, x = xIn(Math.min(y, top - 0.01), zEnd), row = []; for (let q = 0; q <= 16; q++) row.push([-x + 2 * x * q / 16, y, zEnd]); Pc.push(row); }
+      mb.grid(Pc, 1, { col: D[0] === 1 ? [0.30, 0.32, 0.36] : [0.22, 0.20, 0.19], sty: D[0] === 1 ? 6 : 7, want: [0, 0, -1] });
+    });
+    // 吹き抜けの縁（1階の天井と2階の床の間の帯）と、その下の灯りの線
+    const zA = IN_Z, zB = HOLE.z1, hx = HOLE.x;
+    for (let sd = -1; sd <= 1; sd += 2) {
+      mb.quad([sd * hx, CE1, zA], [sd * hx, CE1, zB], [sd * hx, FL2, zB], [sd * hx, FL2, zA], GOLD, 9, [-sd, 0, 0]);
+      mb.box(sd * (hx - 0.05), CE1 - 0.06, (zA + zB) / 2, 0.1, 0.08, zB - zA, [1.0, 0.85, 0.6], 2);
+    }
+    mb.quad([-hx, CE1, zB], [hx, CE1, zB], [hx, FL2, zB], [-hx, FL2, zB], GOLD, 9, [0, 0, -1]);
+    mb.box(0, CE1 - 0.06, zB - 0.05, 2 * hx, 0.08, 0.1, [1.0, 0.85, 0.6], 2);
+  }
+
+  // ---- 本体の後ろの壁: ビーチ側（石の外壁）と部屋の側。開口の縁は金、窓にはガラス ----
+  function buildBulkhead(mb, glass) {
+    // ビーチ側: 球の断面（z = DOOR_Z）の、砂より上
+    const k0 = Math.sqrt(1 - sq((DOOR_Z - SZC) / SC)), a0 = SA * k0, b0 = SB * k0, yTop = SYC + b0;
+    const xd = function (y) { return a0 * Math.sqrt(Math.max(0, 1 - sq((y - SYC) / b0))); };
+    const P = [];
+    for (let i = 0; i <= 56; i++) { const y = FL1 + (yTop - FL1) * i / 56, x = xd(y), row = []; for (let j = 0; j <= 72; j++) row.push([-x + 2 * x * j / 72, y, DOOR_Z]); P.push(row); }
+    mb.grid(P, 1, { col: [1, 1, 1], sty: 18, want: [0, 0, -1] });
+    // 部屋の側（1階の床から2階の天井まで）
+    const Q = [];
+    for (let i = 0; i <= 40; i++) { const y = FL1 + (CE2 - FL1) * i / 40, x = xIn(y, IN_Z), row = []; for (let j = 0; j <= 72; j++) row.push([-x + 2 * x * j / 72, y, IN_Z]); Q.push(row); }
+    mb.grid(Q, 1, { col: IVORY, sty: 23, want: [0, 0, 1] });
+    // 開口の縁（壁の厚み）。r = [x0, x1, y0, y1], 下の縁を付けるか
+    const jamb = function (x0, x1, y0, y1, bottom) {
+      const z0 = DOOR_Z, z1 = IN_Z;
+      mb.quad([x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1], GOLD, 9, [0, -1, 0]);
+      if (bottom) mb.quad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], GOLD, 9, [0, 1, 0]);
+      mb.quad([x0, y0, z0], [x0, y1, z0], [x0, y1, z1], [x0, y0, z1], GOLD, 9, [1, 0, 0]);
+      mb.quad([x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1], GOLD, 9, [-1, 0, 0]);
+    };
+    const zp = DOOR_Z + WALL_T / 2;
+    const pane = function (x0, x1, y0, y1) { glass.quad([x0, y0, zp], [x1, y0, zp], [x1, y1, zp], [x0, y1, zp], [1, 1, 1], 0, [0, 0, 1]); };
+    // ドア（足もとは大理石の敷居）
+    mb.box(0, FL1 - 0.06, DOOR_PZ, 2 * DOOR_HW + 0.2, 0.12, WALL_T + 0.3, [1, 1, 1], 24);
+    mb.quad([-DOOR_HW, DOOR_TOP, DOOR_Z], [DOOR_HW, DOOR_TOP, DOOR_Z], [DOOR_HW, DOOR_TOP, IN_Z], [-DOOR_HW, DOOR_TOP, IN_Z], GOLD, 9, [0, -1, 0]);
+    for (let sd = -1; sd <= 1; sd += 2) mb.quad([sd * DOOR_HW, FL1, DOOR_Z], [sd * DOOR_HW, DOOR_TOP, DOOR_Z], [sd * DOOR_HW, DOOR_TOP, IN_Z], [sd * DOOR_HW, FL1, IN_Z], GOLD, 9, [-sd, 0, 0]);
+    // 吹き抜けのガラスの壁（ドアの枠をよけた形）
+    const ax = 13.4, ay0 = FL1 + 0.15, ay1 = CE2 - 0.5, dx = 4.3, dy = DOOR_TOP + 0.6;
+    mb.quad([-ax, ay1, DOOR_Z], [ax, ay1, DOOR_Z], [ax, ay1, IN_Z], [-ax, ay1, IN_Z], GOLD, 9, [0, -1, 0]);
+    for (let sd = -1; sd <= 1; sd += 2) {
+      mb.quad([sd * ax, ay0, DOOR_Z], [sd * ax, ay1, DOOR_Z], [sd * ax, ay1, IN_Z], [sd * ax, ay0, IN_Z], GOLD, 9, [-sd, 0, 0]);
+      mb.quad([sd * dx, ay0, DOOR_Z], [sd * ax, ay0, DOOR_Z], [sd * ax, ay0, IN_Z], [sd * dx, ay0, IN_Z], GOLD, 9, [0, 1, 0]);
+      mb.quad([sd * dx, ay0, DOOR_Z], [sd * dx, dy, DOOR_Z], [sd * dx, dy, IN_Z], [sd * dx, ay0, IN_Z], GOLD, 9, [sd, 0, 0]);
+      pane(sd < 0 ? -ax : dx, sd < 0 ? -dx : ax, ay0, ay1);
+      // 桟（縦・横）
+      mb.box(sd * 8.85, (ay0 + ay1) / 2, zp, 0.22, ay1 - ay0, WALL_T + 0.1, GOLD, 9);
+      mb.box(sd * (dx + ax) / 2, 10.5, zp, ax - dx, 0.22, WALL_T + 0.1, GOLD, 9);
+    }
+    mb.quad([-dx, dy, DOOR_Z], [dx, dy, DOOR_Z], [dx, dy, IN_Z], [-dx, dy, IN_Z], GOLD, 9, [0, 1, 0]);
+    pane(-dx, dx, dy, ay1);
+    for (const zz of [DOOR_Z - 0.06, IN_Z + 0.06]) {
+      for (let sd = -1; sd <= 1; sd += 2) mb.box(sd * (DOOR_HW + 0.35), (FL1 + dy) / 2, zz, 0.7, dy - FL1, 0.12, BLACK_L, 11);
+      mb.box(0, DOOR_TOP + 0.3, zz, 2 * DOOR_HW + 1.4, 0.6, 0.12, BLACK_L, 11);
+      for (let sd = -1; sd <= 1; sd += 2) mb.box(sd * (DOOR_HW + 0.03), (FL1 + DOOR_TOP) / 2, zz + Math.sign(zz - DOOR_PZ) * 0.04, 0.06, DOOR_TOP - FL1, 0.1, GOLD, 9);
+      mb.box(0, DOOR_TOP + 0.03, zz + Math.sign(zz - DOOR_PZ) * 0.04, 2 * DOOR_HW, 0.06, 0.1, GOLD, 9);
+    }
+    mb.box(0, 10.5, zp, 2 * dx, 0.22, WALL_T + 0.1, GOLD, 9);
+    // 両わきの窓（1階・2階）
+    [[16, 33, WIN1[0], WIN1[1]], [16, 31.5, WIN2[0], WIN2[1]]].forEach(function (r) {
+      for (let sd = -1; sd <= 1; sd += 2) {
+        const x0 = sd < 0 ? -r[1] : r[0], x1 = sd < 0 ? -r[0] : r[1];
+        jamb(x0, x1, r[2], r[3], true);
+        pane(x0, x1, r[2], r[3]);
+        const n = Math.round((r[1] - r[0]) / 4.2);
+        for (let k = 1; k < n; k++) mb.box(x0 + (x1 - x0) * k / n, (r[2] + r[3]) / 2, zp, 0.16, r[3] - r[2], WALL_T + 0.1, GOLD, 9);
+      }
+    });
+    // ビーチ側の飾り: 階の境の金の帯、柱型、壁の灯り
+    for (let sd = -1; sd <= 1; sd += 2) {
+      mb.box(sd * 25, 10.5, DOOR_Z - 0.08, 18, 0.5, 0.16, GOLD, 9);
+      mb.box(sd * 14.6, 10.5, DOOR_Z - 0.3, 1.6, 17.4, 0.6, [0.95, 0.93, 0.89], 18);
+      [[sd * 14.6, 6.0], [sd * 14.6, 15.2], [sd * 34.0, 15.0]].forEach(function (q) {
+        if (Math.abs(q[0]) > xd(q[1]) - 1) return;
+        mb.box(q[0], q[1], DOOR_Z - 0.75, 0.5, 1.3, 0.3, [1.0, 0.82, 0.55], 2);
+        mb.box(q[0], q[1] - 0.8, DOOR_Z - 0.7, 0.7, 0.12, 0.4, GOLD, 9);
+      });
+    }
+    mb.box(0, CE2 + 0.6, DOOR_Z - 0.1, 2 * 13.6, 0.5, 0.3, GOLD, 9);
+    mb.box(0, CE2 + 1.6, DOOR_Z - 0.2, 10, 0.12, 0.3, [1.0, 0.85, 0.6], 2);
+  }
+
+  // ================= 部屋の中の物と、当たり判定・使える場所 =================
+  //  場所の番号: 0 = ガラスの球（海とビーチ）, 1 = 本体の1階, 2 = 本体の2階
+  //  solids[場所] = [{ x0, x1, y0, y1, z0, z1 }]（乗れる上面と、ぶつかる横の面）。spots = [{ id, deck, p: [x, y, z], r }]
+  const solids = { 0: [], 1: [], 2: [] }, spots = [];
+  const solid = function (deck, x0, x1, y0, y1, z0, z1) { solids[deck].push({ x0: Math.min(x0, x1), x1: Math.max(x0, x1), y0: y0, y1: y1, z0: Math.min(z0, z1), z1: Math.max(z0, z1) }); };
+  const spot = function (id, deck, x, y, z, r) { spots.push({ id: id, deck: deck, p: [x, y, z], r: r }); };
+  SK.solids = solids; SK.spots = spots;
+  // Blender で作った家具（js/furniture.js）。ry: 家具の正面（座った人の向き）を +z から回す角度
+  let FB = null;
+  function fur(deck, name, x, y, z, ry, opt, noSolid) {
+    if (!FB || !COL.FURN.has(name)) return null;
+    const r = FB.put(name, x, y, z, ry, opt);
+    if (r && !noSolid) r.boxes.forEach(function (b) { solid(deck, b[0], b[1], b[2], b[3], b[4], b[5]); });
+    return r;
+  }
+  SK.tvList = [];
+  function sbox(mb, deck, x, y0, z, sx, sy, sz, col, sty) {
+    mb.box(x, y0 + sy / 2, z, sx, sy, sz, col, sty);
+    solid(deck, x - sx / 2, x + sx / 2, y0, y0 + sy, z - sz / 2, z + sz / 2);
+  }
+  // 色
+  const TEAK = [0.56, 0.36, 0.20], WALNUT = [0.34, 0.21, 0.12], CREAM = [0.95, 0.93, 0.88], LINEN = [0.97, 0.96, 0.93];
+  const VELVET_T = [0.05, 0.36, 0.29], VELVET_N = [0.08, 0.12, 0.32], VELVET_R = [0.50, 0.07, 0.11], LEATHER = [0.50, 0.26, 0.12], BLACK = [0.025, 0.025, 0.03];
+  const MARBLE = [1, 1, 1], ONYX = [1.0, 0.72, 0.38], WARM = [1.0, 0.82, 0.55];
+  SK.planters = []; SK.palms = [];
+  // エレベーターの箱（ガラスの筒と金の枠）。facing: 乗り場の向き（0 = +z）
+  SK.ELEV = {};
+  function elevator(mb, glass, deck, x, y, z, facing) {
+    mb.cyl(x, y + 0.08, z, 5.2, 0.16, GOLD, 9);
+    mb.cyl(x, y + 3.5, z, 5.2, 0.5, BLACK, 11);
+    mb.geo(ringOf(2.6, 0.12), mat(x, y + 3.25, z, Math.PI / 2, 0, 0), GOLD, 9);
+    mb.geo(G.ring, mat(x, y + 3.05, z, Math.PI / 2, 0, 0, 5.15, 5.15, 5.15), WARM, 2);
+    for (let k = 0; k < 6; k++) { const a = k / 6 * TAU + 0.3; mb.box(x + Math.cos(a) * 2.5, y + 1.75, z + Math.sin(a) * 2.5, 0.12, 3.4, 0.12, GOLD, 9); }
+    glass.geo(new THREE.CylinderGeometry(2.45, 2.45, 3.3, 40, 1, true), mat(x, y + 1.8, z), [1, 1, 1], 0);
+    solid(deck, x - 2.6, x + 2.6, y, y + 3.8, z - 2.6, z + 2.6);
+    spot('elev', deck, x + Math.sin(facing) * 3.8, y, z + Math.cos(facing) * 3.8, 2.6);
+    SK.ELEV[deck] = [x, z];
+  }
+  // 低い植木鉢（植木は buildFlora で）。palm: ヤシを植える
+  function planter(mb, deck, x, y, z, r, palm) {
+    mb.cyl(x, y + 0.45, z, r * 2, 0.9, [0.92, 0.90, 0.86], deck === 0 ? 18 : 24);
+    mb.geo(ringOf(r + 0.02, 0.07), mat(x, y + 0.9, z, Math.PI / 2, 0, 0), GOLD, 9);
+    mb.cyl(x, y + 0.86, z, r * 1.9, 0.04, [0.20, 0.14, 0.09], 0);
+    solid(deck, x - r, x + r, y, y + 0.9, z - r, z + r);
+    if (palm) SK.palms.push([x, y + 0.85, z, deck, palm]); else SK.planters.push([x, y + 0.9, z, deck]);
+  }
+  // 寝椅子（チークの板と白いクッション）。頭は ry の向きの +z 側
+  function lounger(mb, deck, x, y, z, ry) { fur(deck, 'chaise', x, y, z, ry + Math.PI); }
+  // ソファ（長いものは何台かに分けて並べる）。ry: 向き（0 = 座った人が -z を向く）
+  function sofa(mb, deck, x, y, z, w, ry, col) {
+    const n = Math.max(1, Math.round(w / 2.4)), seg = w / n, c = Math.cos(ry), s = Math.sin(ry);
+    for (let k = 0; k < n; k++) {
+      const dx = -w / 2 + seg * (k + 0.5);
+      fur(deck, 'sofa', x + c * dx, y, z - s * dx, ry + Math.PI, { s: [seg / 2.32, 1, 1], pal: { fabric: [col[0], col[1], col[2], 10] } });
+    }
+  }
+  // ひじ掛け椅子（革か、ベルベット）
+  function armchair(mb, deck, x, y, z, ry, col) {
+    const lea = col === LEATHER;
+    fur(deck, 'armchair', x, y, z, ry + Math.PI, { pal: { fabric: [col[0], col[1], col[2], lea ? 16 : 10], pillow: lea ? [0.86, 0.80, 0.68, 10] : null } });
+  }
+  // 床置きの灯り（金の柱と布の笠）
+  function floorLamp(mb, deck, x, y, z, h) { fur(deck, 'standLamp', x, y, z, 0, { s: (h + 0.45) / 1.65 }); }
+  // 丸いテーブル（小さいものは大理石と金の脚のテーブル。大きいものは黒い漆と金の縁）
+  function roundTable(mb, deck, x, y, z, r, h) {
+    if (r <= 1.0 && fur(deck, 'sideTable', x, y, z, 0, { s: [r / 0.26, h / 0.57, r / 0.26] })) return;
+    mb.cyl(x, y + h - 0.04, z, 2 * r, 0.08, BLACK, 11);
+    mb.geo(ringOf(r + 0.01, 0.05), mat(x, y + h - 0.04, z, Math.PI / 2, 0, 0), GOLD, 9);
+    mb.cyl(x, y + h / 2, z, 0.18, h, GOLD, 9, 0, 0, true);
+    mb.cyl(x, y + 0.03, z, r * 1.1, 0.06, GOLD, 9);
+    solid(deck, x - r, x + r, y, y + h, z - r, z + r);
+  }
+  // シャンデリア（金の輪に、段ごとにクリスタル）。top: 天井の高さ、y0: いちばん下
+  function chandelier(mb, x, top, y0, z, R) {
+    mb.cyl(x, top - 0.15, z, 1.6, 0.3, GOLD, 9);
+    mb.cyl(x, (top + y0 + 3) / 2, z, 0.08, top - y0 - 3, GOLD, 9, 0, 0, true);
+    const tiers = [[y0 + 3.0, R], [y0 + 2.1, R * 0.78], [y0 + 1.3, R * 0.56], [y0 + 0.6, R * 0.34]];
+    tiers.forEach(function (t, k) {
+      mb.geo(ringOf(t[1], 0.09), mat(x, t[0], z, Math.PI / 2, 0, 0), GOLD, 9);
+      const n = Math.round(t[1] * 9);
+      for (let q = 0; q < n; q++) {
+        const a = q / n * TAU + k * 0.2, cx = x + Math.cos(a) * t[1], cz = z + Math.sin(a) * t[1];
+        for (let d = 0; d < 3; d++) mb.geo(G.oct, mat(cx, t[0] - 0.35 - d * 0.42, cz, 0, a, 0, 0.22, 0.42, 0.22), [1.0, 0.97, 0.9], 15);
+        if (q % 3 === 0) mb.geo(G.sphLo, mat(cx, t[0] + 0.2, cz, 0, 0, 0, 0.18, 0.26, 0.18), [0.75, 0.6, 0.42], 2);
+      }
+    });
+    mb.geo(G.oct, mat(x, y0, z, 0, 0, 0, 0.5, 1.1, 0.5), [1.0, 0.97, 0.9], 15);
+  }
+
+  // ---- ガラスの球の中: ビーチクラブ（入口のひさし・チークの床・カバナ・寝椅子とパラソル）、桟橋と飛込み板、夜の灯り、クラゲの案内台 ----
+  function buildDomeProps(mb, glass, holo) {
+    // 入口のひさし（ドアの上）と、その下の灯り
+    mb.box(0, DOOR_TOP + 1.1, DOOR_Z - 3.2, 12, 0.32, 6.4, [0.96, 0.95, 0.92], 4);
+    mb.box(0, DOOR_TOP + 1.1, DOOR_Z - 6.45, 12.2, 0.4, 0.12, GOLD, 9);
+    for (let sd = -1; sd <= 1; sd += 2) mb.box(sd * 6.05, DOOR_TOP + 1.1, DOOR_Z - 3.2, 0.12, 0.4, 6.4, GOLD, 9);
+    for (let k = -1; k <= 1; k++) mb.box(k * 3.6, DOOR_TOP + 0.93, DOOR_Z - 3.4, 0.6, 0.03, 0.6, WARM, 2);
+    // チークの床（ドアの前）。ほんの少し高い
+    sbox(mb, 0, 0, FL1 - 0.25, DOOR_Z - 3.6, 30, 0.43, 7.2, TEAK, 7);
+    for (let x = -14.5; x <= 14.6; x += 0.5) mb.box(x, FL1 + 0.185, DOOR_Z - 3.6, 0.03, 0.01, 7.2, [0.30, 0.18, 0.09], 0);
+    // 入口の両わきの鉢とヤシ
+    for (let sd = -1; sd <= 1; sd += 2) planter(mb, 0, sd * 7.6, FL1 + 0.18, DOOR_Z - 1.6, 1.0, 6.5);
+    // カバナ（天蓋つきの寝台）
+    [-34, -21, 21, 34].forEach(function (x) {
+      const z = 35.5, y = floorY(x, z);
+      sbox(mb, 0, x, y, z, 3.4, 0.45, 2.6, TEAK, 7);
+      mb.rbox(x, y + 0.6, z, 3.2, 0.32, 2.4, LINEN, 10);
+      for (let k = -1; k <= 1; k++) mb.rbox(x + k * 0.9, y + 0.95, z + 0.95, 0.75, 0.5, 0.28, k ? [0.20, 0.52, 0.56] : CREAM, 10);
+      for (let a = -1; a <= 1; a += 2) for (let b = -1; b <= 1; b += 2) {
+        mb.cyl(x + a * 1.75, y + 1.7, z + b * 1.35, 0.14, 3.4, GOLD, 9, 0, 0, true);
+        solid(0, x + a * 1.75 - 0.1, x + a * 1.75 + 0.1, y, y + 3.4, z + b * 1.35 - 0.1, z + b * 1.35 + 0.1);
+      }
+      mb.box(x, y + 3.45, z, 3.8, 0.12, 3.0, LINEN, 10);
+      mb.box(x, y + 2.0, z + 1.42, 3.5, 2.8, 0.04, [0.96, 0.95, 0.92], 10);
+      for (let a = -1; a <= 1; a += 2) mb.box(x + a * 1.82, y + 2.2, z + 0.5, 0.04, 2.4, 1.2, [0.96, 0.95, 0.92], 10);
+    });
+    // 寝椅子とパラソル（波打ちぎわの少し上）
+    [-42, -17, -9, 9, 17, 42].forEach(function (x, k) {
+      const z = 30.0, y = floorY(x, z);
+      lounger(mb, 0, x - 0.9, y, z, Math.PI);
+      lounger(mb, 0, x + 0.9, y, z, Math.PI);
+      mb.cyl(x, y + 1.5, z + 1.3, 0.1, 3.0, GOLD, 9, 0, 0, true);
+      mb.geo(G.cone, mat(x, y + 3.1, z + 1.3, 0, Math.PI / 4, 0, 4.4, 0.6, 4.4), k % 2 ? [0.95, 0.93, 0.88] : [0.85, 0.80, 0.70], 10);
+      mb.cyl(x + 1.9, y + 0.25, z - 1.6, 0.6, 0.5, TEAK, 7);
+      solid(0, x - 0.1, x + 0.1, y, y + 3, z + 1.2, z + 1.4);
+    });
+    // 桟橋（x = -30。ビーチから深い所の手前まで）と飛込み板
+    const PX = -30, PZ0 = -6, PZ1 = 27;
+    sbox(mb, 0, PX, -4, (PZ0 + PZ1) / 2, 4, 4 + 1.3, PZ1 - PZ0, TEAK, 7);
+    for (let z = PZ0 + 1; z <= PZ1; z += 5.5) for (let sd = -1; sd <= 1; sd += 2) {
+      const yb = floorY(PX + sd * 2.1, z);
+      mb.box(PX + sd * 2.1, (yb + 1.0) / 2, z, 0.4, 1.0 - yb, 0.4, [0.30, 0.20, 0.12], 7);
+    }
+    for (let sd = -1; sd <= 1; sd += 2) {
+      mb.box(PX + sd * 1.9, 2.25, (PZ0 + PZ1) / 2, 0.1, 0.1, PZ1 - PZ0, GOLD, 9);
+      for (let z = PZ0 + 1; z <= PZ1; z += 4) mb.box(PX + sd * 1.9, 1.78, z, 0.08, 0.95, 0.08, GOLD, 9);
+      for (let z = PZ0 + 3; z <= PZ1; z += 8) { mb.box(PX + sd * 1.9, 2.45, z, 0.3, 0.3, 0.3, WARM, 2); }
+      solid(0, PX + sd * 1.9 - 0.15, PX + sd * 1.9 + 0.15, 1.3, 3.6, PZ0, PZ1);
+    }
+    sbox(mb, 0, PX, 1.3, PZ0 - 2.5, 1.0, 0.25, 5, [0.95, 0.95, 0.95], 4);
+    mb.box(PX, 1.0, PZ0 - 0.4, 0.5, 0.6, 0.5, [0.5, 0.5, 0.55], 6);
+    // 夜の灯り（低い灯籠）
+    LAMPS.forEach(function (q, k) {
+      if (k >= 4) return;
+      const x = q[0], z = q[2], y = floorY(x, z);
+      mb.cyl(x, y + 0.5, z, 0.5, 1.0, [0.92, 0.90, 0.86], 18);
+      mb.cyl(x, y + 1.15, z, 0.42, 0.3, WARM, 2);
+      mb.cyl(x, y + 1.36, z, 0.6, 0.1, GOLD, 9);
+      solid(0, x - 0.3, x + 0.3, y, y + 1.4, z - 0.3, z + 0.3);
+    });
+    // クラゲの案内台（ドアの左手前）
+    const KX = -9, KZ = 31.6, yK = floorY(KX, KZ);
+    sbox(mb, 0, KX, yK, KZ, 1.4, 1.1, 0.9, [0.92, 0.90, 0.86], 18);
+    mb.box(KX, yK + 1.15, KZ, 1.5, 0.08, 1.0, GOLD, 9);
+    holo.geo(G.sph, mat(KX, yK + 2.3, KZ, 0, 0, 0, 1.2, 0.8, 1.2), [0.9, 0.4, 1.0], 0);
+    holo.geo(new THREE.CylinderGeometry(0.02, 0.02, 1.2, 4), mat(KX - 0.2, yK + 1.6, KZ), [0.9, 0.4, 1.0], 0);
+    holo.geo(new THREE.CylinderGeometry(0.02, 0.02, 1.1, 4), mat(KX + 0.2, yK + 1.65, KZ + 0.1), [0.5, 0.9, 1.0], 0);
+    spot('jelly', 0, KX, yK, KZ - 2.2, 2.4);
+  }
+
+  // ---- 1階: 吹き抜けの大広間（大階段・シャンデリア・受付）、ラウンジ（ピアノ・ソファ）とバー、主寝室と浴室、格納庫 ----
+  SK.STAIRS = { z0: 44, z1: 62, x0: 10, x1: 14 };
+  function buildDeck1Props(mb, glass, holo) {
+    const y = FL1, hx = HOLE.x;
+    // 床の金の飾り（コンパス）
+    const CZ = 52;
+    [[9.0, 1.4], [8.2, 0.8], [3.2, 1.0]].forEach(function (r) { mb.geo(G.ringThin, mat(0, y + 0.012, CZ, Math.PI / 2, 0, 0, r[0], r[0], r[1]), GOLD, 9); });
+    for (let k = 0; k < 8; k++) { const a = k / 8 * TAU, L = k % 2 ? 2.6 : 4.0; mb.geo(G.box, mat(Math.sin(a) * L / 2, y + 0.006, CZ + Math.cos(a) * L / 2, 0, a, 0, 0.1, 0.012, L), GOLD, 9); }
+    // 大階段（左右。ドアの近くから前へ上がり、吹き抜けの前の端で2階へ）
+    const ST = SK.STAIRS, NS = 36, run = (ST.z1 - ST.z0) / NS, rise = (FL2 - FL1) / NS;
+    for (let sd = -1; sd <= 1; sd += 2) {
+      const xc = sd * (ST.x0 + ST.x1) / 2, w = ST.x1 - ST.x0;
+      for (let k = 0; k < NS; k++) {
+        const z0 = ST.z0 + k * run, top = FL1 + (k + 1) * rise;
+        mb.box(xc, (FL1 + top) / 2, z0 + run / 2, w, top - FL1, run, MARBLE, 24);
+        mb.box(xc, top - 0.015, z0 + 0.03, w, 0.03, 0.06, GOLD, 9);
+        solid(1, xc - w / 2, xc + w / 2, FL1, top, z0, z0 + run); solid(2, xc - w / 2, xc + w / 2, FL1, top, z0, z0 + run);
+      }
+      // 内側の手すり（ガラスと金の手すり）
+      const xi = sd * ST.x0, L = Math.hypot(ST.z1 - ST.z0, FL2 - FL1), ang = Math.atan2(FL2 - FL1, ST.z1 - ST.z0);
+      glass.quad([xi, FL1 + rise, ST.z0], [xi, FL2, ST.z1], [xi, FL2 + 1.0, ST.z1], [xi, FL1 + rise + 1.0, ST.z0], [1, 1, 1], 0, [sd, 0, 0]);
+      mb.geo(G.box, mat(xi, (FL1 + FL2) / 2 + 1.05, (ST.z0 + ST.z1) / 2, -ang, 0, 0, 0.14, 0.1, L + 0.2), GOLD, 9);
+      for (let k = 0; k <= 6; k++) { const z = ST.z0 + (ST.z1 - ST.z0) * k / 6, yy = FL1 + (FL2 - FL1) * k / 6; mb.box(xi, yy + 0.55, z, 0.08, 1.1, 0.08, GOLD, 9); }
+      mb.cyl(xi, FL1 + 0.6, ST.z0 - 0.3, 0.5, 1.2, GOLD, 9);
+      mb.sph(xi, FL1 + 1.4, ST.z0 - 0.3, 0.5, 0.5, 0.5, WARM, 2);
+      solid(1, xi - 0.15, xi + 0.15, FL1, FL2 + 1.1, ST.z0 - 0.6, ST.z1); solid(2, xi - 0.15, xi + 0.15, FL1, FL2 + 1.1, ST.z0 - 0.6, ST.z1);
+      // 階段の外側（1階から見える側面）は大理石の壁
+      mb.quad([sd * (ST.x1 + 0.04), FL1, ST.z0], [sd * (ST.x1 + 0.04), FL1, ST.z1], [sd * (ST.x1 + 0.04), CE1, ST.z1], [sd * (ST.x1 + 0.04), CE1, ST.z0], MARBLE, 24, [sd, 0, 0]);
+    }
+    // シャンデリア（吹き抜けの真ん中）
+    chandelier(mb, 0, CE2, 12.2, CZ, 4.2);
+    SU.chandP.value.set(0, 14.2, CZ);
+    // 丸いソファ（シャンデリアの下）と、真ん中の花台
+    for (let k = 0; k < 16; k++) {
+      const a = k / 16 * TAU, x = Math.sin(a) * 2.6, z = 58 + Math.cos(a) * 2.6;
+      mb.rbox(x, y + 0.24, z, 1.15, 0.48, 1.05, VELVET_T, 10, a);
+    }
+    mb.cyl(0, y + 0.75, 58, 2.6, 1.0, VELVET_T, 10);
+    mb.cyl(0, y + 1.3, 58, 0.5, 0.2, GOLD, 9);
+    mb.sph(0, y + 1.75, 58, 0.8, 0.8, 0.8, GOLD, 9);
+    solid(1, -3.3, 3.3, y, y + 1.2, 54.7, 61.3);
+    // 受付（光るオニキス）
+    for (let sd = -1; sd <= 1; sd += 2) {
+      sbox(mb, 1, sd * 24, y, 50, 1.4, 1.1, 7, ONYX, 19);
+      mb.box(sd * 24, y + 1.15, 50, 1.6, 0.08, 7.2, BLACK, 11);
+      mb.box(sd * 24, y + 1.12, 50, 1.65, 0.04, 7.25, GOLD, 9);
+      planter(mb, 1, sd * 20, y, 43.5, 1.0, 5);
+      floorLamp(mb, 1, sd * 28, y, 45, 2.2);
+    }
+    elevator(mb, glass, 1, 0, y, 72, Math.PI);
+    // ---- ラウンジ: 丸い絨毯、輪の形のソファ（大広間の方を開ける）、ホログラムの地球、グランドピアノ、ひじ掛け椅子 ----
+    const LC = [0, 98];
+    mb.cyl(LC[0], y + 0.01, LC[1], 24, 0.02, [0.07, 0.09, 0.17], 10);
+    mb.geo(G.ringThin, mat(LC[0], y + 0.03, LC[1], Math.PI / 2, 0, 0, 23.6, 23.6, 2), GOLD, 9);
+    for (let k = 0; k < 13; k++) {
+      const a = (k / 13) * (TAU - 1.1) + 0.55 + Math.PI, x = LC[0] + Math.sin(a) * 8.5, z = LC[1] + Math.cos(a) * 8.5;
+      mb.rbox(x, y + 0.24, z, 2.3, 0.44, 1.4, VELVET_T, 10, a);
+      mb.rbox(x, y + 0.52, z, 2.15, 0.18, 1.3, VELVET_T, 10, a);
+      mb.rbox(LC[0] + Math.sin(a) * 9.35, y + 0.86, LC[1] + Math.cos(a) * 9.35, 2.35, 0.95, 0.34, VELVET_T, 10, a);
+      if (k % 3 === 1) mb.rbox(LC[0] + Math.sin(a) * 8.95, y + 0.85, LC[1] + Math.cos(a) * 8.95, 0.7, 0.55, 0.22, k % 2 ? [0.80, 0.62, 0.32] : CREAM, 10, a);
+      mb.box(x, y + 0.02, z, 2.35, 0.04, 1.45, GOLD, 9, a);
+      solid(1, x - 1.0, x + 1.0, y, y + 0.55, z - 1.0, z + 1.0);
+    }
+    roundTable(mb, 1, LC[0], y, LC[1], 2.6, 0.75);
+    SK.loungeHolo = [LC[0], y + 3.4, LC[1]];
+    // グランドピアノ（黒い漆。鍵盤は大広間の側）と椅子
+    fur(1, 'piano', 24, y, 84, Math.PI, { s: 1.15 });
+    // ひじ掛け椅子のまとまり（左右）
+    [[32, 108], [-26, 112], [36, 92]].forEach(function (g) {
+      roundTable(mb, 1, g[0], y, g[1], 0.7, 0.55);
+      for (let k = 0; k < 4; k++) { const a = k / 4 * TAU + 0.785; armchair(mb, 1, g[0] + Math.sin(a) * 2.0, y, g[1] + Math.cos(a) * 2.0, a + Math.PI, LEATHER); }
+      floorLamp(mb, 1, g[0] + 3.2, y, g[1] + 0.5, 1.9);
+    });
+    // バー（左）: 光るオニキスのカウンター、金の天板、後ろの棚の光る瓶と鏡、スツール
+    const BX = -40, BZ0 = 84, BZ1 = 112, BZ = (BZ0 + BZ1) / 2;
+    sbox(mb, 1, BX, y, BZ, 1.6, 1.15, BZ1 - BZ0, ONYX, 19);
+    mb.box(BX, y + 1.2, BZ, 2.1, 0.1, BZ1 - BZ0 + 0.4, BLACK, 11);
+    mb.box(BX + 1.06, y + 1.2, BZ, 0.04, 0.12, BZ1 - BZ0 + 0.4, GOLD, 9);
+    mb.box(BX + 0.82, y + 0.08, BZ, 0.06, 0.16, BZ1 - BZ0, GOLD, 9);
+    sbox(mb, 1, BX - 7, y, BZ, 1.0, 4.0, BZ1 - BZ0, WALNUT, 7);
+    mb.box(BX - 6.47, y + 2.6, BZ, 0.04, 2.4, BZ1 - BZ0 - 2, [0.7, 0.72, 0.75], 12);
+    for (let row = 0; row < 3; row++) {
+      mb.box(BX - 6.3, y + 1.4 + row * 0.95, BZ, 0.5, 0.05, BZ1 - BZ0 - 1, [0.85, 0.7, 0.45], 2);
+      for (let k = 0; k < 22; k++) {
+        const z = BZ0 + 1.5 + k * 1.15 + (row % 2) * 0.4, c = [[1, 0.55, 0.25], [0.55, 1, 0.6], [0.5, 0.7, 1], [1, 0.85, 0.35], [1, 0.4, 0.6]][(k + row) % 5];
+        mb.box(BX - 6.25, y + 1.75 + row * 0.95, z, 0.16, 0.55, 0.16, c, 2);
       }
     }
-    // 床・天井・屋根・底（中心へ向かう輪を重ねる）
-    const K = 12, first = prof[0], last = prof[prof.length - 1];
-    const ring = function (d, y, s) { const r = []; for (let i = 0; i <= N; i++) { const p = at(i, d, y); r.push([p[0] * s, y, BODY.zc + (p[2] - BODY.zc) * s]); } return r; };
-    const disk = function (d, y) { const P = []; for (let k = 0; k <= K; k++) P.push(ring(d, y, 1 - k / K * 0.999)); return P; };
-    inn.grid(disk(IN, FL1), 1, { col: [0.15, 0.17, 0.21], sty: 5, want: [0, 1, 0] });
-    inn.grid(disk(IN, CE1), 1, { col: [0.90, 0.91, 0.93], sty: 1, want: [0, -1, 0] });
-    inn.grid(disk(IN, FL2), 1, { col: [0.15, 0.17, 0.21], sty: 5, want: [0, 1, 0] });
-    inn.grid(disk(IN, CE2), 1, { col: [0.90, 0.91, 0.93], sty: 1, want: [0, -1, 0] });
-    out.grid(disk(last[0], last[1]), 1, { col: WHITE, sty: 3, want: [0, 1, 0] });
-    out.grid(disk(first[0], first[1]), 1, { col: [0.68, 0.72, 0.78], sty: 3, want: [0, -1, 0] });
+    for (let k = 0; k < 9; k++) fur(1, 'barStool', BX + 1.75, y, BZ0 + 2 + k * 3.0, -Math.PI / 2, { s: 1.15, pal: { chrome: [0.95, 0.74, 0.40, 9] } });
+    fur(1, 'espresso', BX - 0.3, y + 1.25, BZ1 - 1.2, -Math.PI / 2, null, true);
+    [[-48, 80], [48, 80], [52, 116], [-14, 116], [14, 116]].forEach(function (q) { planter(mb, 1, q[0], y, q[1], 1.1, q[0] === 52 ? 0 : 0); });
+    // ---- 仕切り（z = 121 と 171。真ん中と寝室・浴室に戸口） ----
+    const PART = IVORY;
+    const wallX = function (z) { return xIn(y + 1, z) + 0.3; };
+    for (let sd = -1; sd <= 1; sd += 2) {
+      // 寝室・浴室の内側の壁（x = ±18。戸口 z 142〜148）
+      sbox(mb, 1, sd * 18, y, 131.5, 0.6, CE1 - y, 21, PART, 1);
+      sbox(mb, 1, sd * 18, y, 159.5, 0.6, CE1 - y, 23, PART, 1);
+      mb.box(sd * 17.68, y + 3.4, 145, 0.06, 0.12, 6, GOLD, 9);
+      // z = 121 と 171 の壁（x = 18 から外板まで）
+      const w1 = wallX(121), w2 = wallX(171);
+      sbox(mb, 1, sd * (18 + w1) / 2, y, 121, w1 - 18, CE1 - y, 0.6, PART, 1);
+      sbox(mb, 1, sd * (18 + w2) / 2, y, 171, w2 - 18, CE1 - y, 0.6, PART, 1);
+      // 真ん中の通路の壁（z = 171 は格納庫の口 |x| < 6 をあける）
+      sbox(mb, 1, sd * 12, y, 171, 12, CE1 - y, 0.6, [0.82, 0.84, 0.88], 1);
+    }
+    mb.box(0, y + 6.75, 171, 12, 2.5, 0.6, [0.82, 0.84, 0.88], 1);
+    mb.box(0, y + 5.45, 170.65, 12, 0.12, 0.08, WARM, 2);
+    // 通路の飾り: 長椅子と、台の上の金の球
+    for (let sd = -1; sd <= 1; sd += 2) {
+      sbox(mb, 1, sd * 9, y, 136, 1.0, 0.45, 4, VELVET_N, 10);
+      sbox(mb, 1, sd * 9, y, 156, 1.0, 0.45, 4, VELVET_N, 10);
+      sbox(mb, 1, sd * 13, y, 146, 1.2, 1.2, 1.2, [0.92, 0.9, 0.86], 24);
+      mb.sph(sd * 13, y + 1.85, 146, 1.2, 1.2, 1.2, GOLD, 9);
+    }
+    // ---- 主寝室（右）: 丸いベッド、頭の側の木の壁、ナイトテーブルの灯り、長椅子 ----
+    const BDX = 40, BDZ = 148;
+    mb.cyl(BDX, y + 0.25, BDZ, 9.4, 0.5, VELVET_N, 10);
+    mb.geo(ringOf(4.75, 0.12), mat(BDX, y + 0.5, BDZ, Math.PI / 2, 0, 0), GOLD, 9);
+    mb.cyl(BDX, y + 0.72, BDZ, 8.8, 0.45, LINEN, 10);
+    mb.geo(G.sph, mat(BDX, y + 0.95, BDZ - 1.2, 0, 0, 0, 7.6, 0.32, 5.2), [0.80, 0.72, 0.60], 10);
+    for (let k = 0; k < 4; k++) mb.rbox(BDX - 3 + k * 2, y + 1.22, BDZ + 3.0, 1.7, 0.55, 0.7, k % 3 ? CREAM : VELVET_N, 10, 0.1 * (k - 1.5));
+    solid(1, BDX - 4.4, BDX + 4.4, y, y + 0.95, BDZ - 4.4, BDZ + 4.4);
+    sbox(mb, 1, BDX, y, BDZ + 5.6, 14, 4.2, 0.5, WALNUT, 7);
+    mb.box(BDX, y + 4.3, BDZ + 5.5, 14.2, 0.1, 0.6, GOLD, 9);
+    for (let sd = -1; sd <= 1; sd += 2) {
+      sbox(mb, 1, BDX + sd * 6.2, y, BDZ + 4.3, 1.4, 0.7, 1.0, WALNUT, 7);
+      mb.cyl(BDX + sd * 6.2, y + 1.2, BDZ + 4.3, 0.7, 0.8, WARM, 2);
+      mb.cyl(BDX + sd * 6.2, y + 0.75, BDZ + 4.3, 0.2, 0.1, GOLD, 9);
+    }
+    sofa(mb, 1, 30, y, 132, 4.5, Math.PI, VELVET_R);
+    roundTable(mb, 1, 30, y, 135.6, 0.9, 0.5);
+    spot('bed', 1, BDX, y, BDZ - 6, 4.5);
+    // ---- 浴室（左）: 丸いジャグジー（大理石の縁と金の輪、光る水）、寝椅子、鉢 ----
+    const JX = -40, JZ = 146;
+    mb.cyl(JX, y + 0.45, JZ, 10, 0.9, MARBLE, 24);
+    mb.geo(ringOf(5.0, 0.15), mat(JX, y + 0.92, JZ, Math.PI / 2, 0, 0), GOLD, 9);
+    mb.geo(new THREE.CircleGeometry(4.4, 48), mat(JX, y + 0.86, JZ, -Math.PI / 2, 0, 0), [1, 1, 1], 14);
+    solid(1, JX - 4.9, JX + 4.9, y, y + 0.9, JZ - 4.9, JZ + 4.9);
+    for (let k = 0; k < 3; k++) lounger(mb, 1, -26 - k * 2.4, y, 132, 0);
+    planter(mb, 1, -52, y, 160, 1.2, 4.5);
+    planter(mb, 1, -24, y, 164, 1.0, 0);
+    // ---- 格納庫: 床の線、発進口の枠（船首）、積み荷、操作盤、採掘艇（機首は船首の方） ----
+    mb.box(0, y + 0.02, 205, 16, 0.04, 22, [0.95, 0.75, 0.12], 0);
+    mb.box(0, y + 0.03, 205, 15.2, 0.04, 21.2, [0.24, 0.26, 0.29], 6);
+    for (let z = 180; z <= 226; z += 6) mb.box(0, y + 0.04, z, 0.4, 0.04, 2.5, [0.95, 0.75, 0.12], 2);
+    mb.box(0, CE1 - 0.6, Z1_END - 0.3, 24, 0.5, 0.3, [1.0, 0.55, 0.15], 2);
+    for (let sd = -1; sd <= 1; sd += 2) mb.box(sd * 12, y + 3.7, Z1_END - 0.3, 0.5, 7.4, 0.3, [1.0, 0.55, 0.15], 2);
+    for (let k = 0; k < 8; k++) {
+      const sd = k % 2 ? 1 : -1, z = 180 + Math.floor(k / 2) * 6, n = 1 + (k * 7) % 3;
+      for (let q = 0; q < n; q++) sbox(mb, 1, sd * (26 + (k % 3) * 3), y + q * 2.2, z, 3.4, 2.2, 3.4, q % 2 ? [0.55, 0.40, 0.20] : [0.25, 0.42, 0.55], 0);
+    }
+    sbox(mb, 1, 14, y, 182, 3, 1.1, 1.2, [0.4, 0.42, 0.46], 6);
+    mb.box(14, y + 1.3, 181.6, 2.8, 0.9, 0.08, [0.3, 0.9, 1.0], 8);
+    SK.craftParts(mb, mat(0, y + 0.3, 205, 0, 0, 0), 3);
+    solid(1, -8, 8, y, y + 3.5, 197, 213);
+    spot('craft', 1, 0, y, 189, 4.5);
+    SK.CRAFT_STAND = [0, y + 0.02, 189];
+  }
+
+  // ---- 2階: 吹き抜けを囲む回廊（ガラスの手すり）、展望ラウンジ、ダイニング、書斎と星図、ブリッジ ----
+  function buildDeck2Props(mb, glass, holo) {
+    const y = FL2, hx = HOLE.x, ST = SK.STAIRS;
+    // 吹き抜けの手すり（両わき x = ±14 と、前 z = 62 の |x| < 10）
+    const rail = function (x0, z0, x1, z1) {
+      glass.quad([x0, y, z0], [x1, y, z1], [x1, y + 1.05, z1], [x0, y + 1.05, z0], [1, 1, 1], 0, [z1 - z0, 0, x0 - x1]);
+      const L = Math.hypot(x1 - x0, z1 - z0), a = Math.atan2(x1 - x0, z1 - z0);
+      mb.geo(G.box, mat((x0 + x1) / 2, y + 1.1, (z0 + z1) / 2, 0, a, 0, 0.14, 0.1, L), GOLD, 9);
+      const n = Math.max(1, Math.round(L / 3));
+      for (let k = 0; k <= n; k++) mb.box(x0 + (x1 - x0) * k / n, y + 0.55, z0 + (z1 - z0) * k / n, 0.09, 1.1, 0.09, GOLD, 9);
+      solid(2, Math.min(x0, x1) - 0.15, Math.max(x0, x1) + 0.15, y - 0.5, y + 1.1, Math.min(z0, z1) - 0.15, Math.max(z0, z1) + 0.15);
+    };
+    for (let sd = -1; sd <= 1; sd += 2) rail(sd * hx, IN_Z + 0.2, sd * hx, HOLE.z1);
+    rail(-ST.x0, HOLE.z1, ST.x0, HOLE.z1);
+    elevator(mb, glass, 2, 0, y, 72, 0);
+    // 展望ラウンジ: 後ろの窓（ビーチと海）を向いたソファ
+    for (let sd = -1; sd <= 1; sd += 2) {
+      sofa(mb, 2, sd * 21, y, 46, 5, 0, VELVET_T);
+      sofa(mb, 2, sd * 29, y, 46, 5, 0, VELVET_T);
+      roundTable(mb, 2, sd * 25, y, 43.2, 0.9, 0.45);
+      armchair(mb, 2, sd * 34, y, 52, -sd * 0.6, LEATHER);
+      floorLamp(mb, 2, sd * 17, y, 50, 1.8);
+      planter(mb, 2, sd * 40, y, 58, 1.1, 4);
+    }
+    // 回廊の前（吹き抜けを見下ろす）の椅子
+    for (let sd = -1; sd <= 1; sd += 2) armchair(mb, 2, sd * 5, y, 65, Math.PI, VELVET_R);
+    // ---- ダイニング: 長いテーブルと椅子16脚、テーブルの上のシャンデリア2つ、壁ぎわの飾り棚 ----
+    const DZ0 = 88, DZ1 = 110, DZ = (DZ0 + DZ1) / 2;
+    sbox(mb, 2, 0, y + 0.7, DZ, 3.2, 0.08, DZ1 - DZ0, BLACK, 11);
+    mb.box(0, y + 0.66, DZ, 3.3, 0.06, DZ1 - DZ0 + 0.1, GOLD, 9);
+    for (let k = 0; k < 4; k++) mb.box(0, y + 0.35, DZ0 + 2 + k * (DZ1 - DZ0 - 4) / 3, 1.2, 0.7, 0.5, WALNUT, 7);
+    solid(2, -1.6, 1.6, y, y + 0.78, DZ0, DZ1);
+    for (let k = 0; k < 8; k++) for (let sd = -1; sd <= 1; sd += 2) {
+      const z = DZ0 + 1.6 + k * (DZ1 - DZ0 - 3.2) / 7, x = sd * 2.25;
+      fur(2, 'diningChair', x, y, z, -sd * Math.PI / 2, { s: 1.12, pal: { fabric: [VELVET_R[0], VELVET_R[1], VELVET_R[2], 10] } });
+      if (k % 2 === 0) { mb.cyl(sd * 0.6, y + 0.95, z + 1.2, 0.08, 0.4, GOLD, 9, 0, 0, true); mb.sph(sd * 0.6, y + 1.2, z + 1.2, 0.12, 0.2, 0.12, WARM, 2); }
+    }
+    for (let k = -1; k <= 1; k++) fur(2, 'vaseFlowers', 0, y + 0.78, DZ + k * 7, k, { s: 1.3 }, true);
+    chandelier(mb, 0, CE2, 14.6, DZ - 5, 2.0);
+    chandelier(mb, 0, CE2, 14.6, DZ + 5, 2.0);
+    for (let sd = -1; sd <= 1; sd += 2) {
+      sbox(mb, 2, sd * 30, y, DZ, 1.2, 1.0, 14, WALNUT, 7);
+      mb.box(sd * 30, y + 1.03, DZ, 1.3, 0.06, 14.1, BLACK, 11);
+      for (let k = -1; k <= 1; k++) { mb.cyl(sd * 30, y + 1.4, DZ + k * 5, 0.5, 0.7, GOLD, 9); mb.sph(sd * 30, y + 1.95, DZ + k * 5, 0.5, 0.4, 0.5, WARM, 2); }
+    }
+    // ---- 書斎と星図: 本棚（色とりどりの背表紙）、革の椅子、星図の台 ----
+    for (let sd = -1; sd <= 1; sd += 2) {
+      for (let z = 126; z <= 160; z += 6) {
+        const xw = xIn(y + 3, z) - 0.9;
+        for (let k = 0; k < 4; k++) fur(2, 'bookshelf', sd * (xw + 0.27), y, z + 0.7 + k * 1.2, -sd * Math.PI / 2, { s: [1, 1.5, 1] });
+      }
+      armchair(mb, 2, sd * 30, y, 136, sd * 1.2, LEATHER);
+      armchair(mb, 2, sd * 30, y, 154, sd * 1.9, LEATHER);
+      roundTable(mb, 2, sd * 32, y, 145, 0.8, 0.55);
+      floorLamp(mb, 2, sd * 34, y, 140, 1.8);
+    }
+    mb.cyl(0, y + 0.5, 145, 6.4, 1.0, BLACK, 11);
+    mb.geo(ringOf(3.2, 0.1), mat(0, y + 1.0, 145, Math.PI / 2, 0, 0), GOLD, 9);
+    mb.geo(G.ring, mat(0, y + 1.06, 145, Math.PI / 2, 0, 0, 5.6, 5.6, 5.6), [0.3, 0.9, 1.0], 2);
+    solid(2, -3.2, 3.2, y, y + 1.0, 141.8, 148.2);
+    SK.mapHolo = [0, y + 2.6, 145];
+    spot('map', 2, 0, y, 145, 4.8);
+    // ---- ブリッジ: 操縦席（前を向く。頭上はガラス）、扇形の計器、左右の計器 ----
+    const HZ = 200;
+    sbox(mb, 2, 0, y, HZ, 1.9, 0.7, 1.9, LEATHER, 16);
+    mb.box(0, y + 1.5, HZ - 0.95, 1.9, 1.8, 0.35, LEATHER, 16);
+    mb.box(0, y + 0.06, HZ, 2.4, 0.12, 2.4, GOLD, 9);
+    for (let sd = -1; sd <= 1; sd += 2) { mb.box(sd * 1.1, y + 1.05, HZ + 0.3, 0.3, 0.2, 1.5, BLACK, 11); mb.box(sd * 1.1, y + 1.17, HZ + 0.9, 0.24, 0.04, 0.3, [0.3, 0.9, 1.0], 2); }
+    spot('helm', 2, 0, y, HZ - 3, 2.6);
+    SK.helmSeat = [0, y + 0.7, HZ];
+    SK.HELM_STAND = [0, y + 0.02, HZ - 3];
+    for (let k = -5; k <= 5; k++) {
+      const a = k * 0.17, x = Math.sin(a) * 9.0, z = HZ + 2 + Math.cos(a) * 9.0;
+      mb.box(x, y + 0.55, z, 1.8, 1.1, 1.3, BLACK, 11, a);
+      mb.geo(G.box, mat(x, y + 1.25, z - Math.cos(a) * 0.2, -0.6, a, 0, 1.6, 0.06, 0.9), k % 3 ? [0.3, 0.9, 1.0] : [1.0, 0.6, 0.2], 8);
+      mb.geo(G.box, mat(x, y + 1.12, z - Math.cos(a) * 0.62, 0, a, 0, 1.8, 0.05, 0.06), GOLD, 9);
+      solid(2, x - 1.0, x + 1.0, y, y + 1.1, z - 0.8, z + 0.8);
+    }
+    for (let sd = -1; sd <= 1; sd += 2) {
+      sbox(mb, 2, sd * 18, y, 184, 1.3, 1.05, 14, BLACK, 11);
+      mb.geo(G.box, mat(sd * 17.6, y + 1.2, 184, 0, 0, sd * 0.6, 0.06, 0.9, 13), [0.3, 0.9, 1.0], 8);
+      planter(mb, 2, sd * 26, y, 176, 1.0, 0);
+    }
+    SK.warpHolo = [0, y + 4.7, 182];
+  }
+
+
+  // ---- 足した部屋と設備: シアター・遊びの部屋（2階）、ジム・キッチン（1階）、寝室のテレビ、浴室の洗面台と浴槽 ----
+  function buildExtras(mb) {
+    const P = Math.PI, H2 = P / 2;
+    const tv = function (deck, id, x, y, z, ry, s, sx, sz, r) {
+      const t = fur(deck, 'tv', x, y, z, ry, { s: s }, true);
+      if (!t) return;
+      SK.tvList.push({ id: id, a: t.anchor('screen'), ny: ry });
+      spots.push({ id: 'tv', tv: id, deck: deck, p: [sx, deck === 2 ? FL2 : FL1, sz], r: r });
+    };
+    // 2階の右: ホームシアター（7m の画面・2列の革の椅子・大きなスピーカー）
+    let y = FL2;
+    mb.box(31, y + 0.012, 79.5, 13, 0.02, 15, [0.09, 0.07, 0.11], 10);
+    // 画面の後ろの壁（布張り）と、遊びの部屋の後ろの壁（くるみの板）
+    sbox(mb, 2, 31, y, 86.75, 15, CE2 - y, 0.3, [0.07, 0.06, 0.09], 10);
+    sbox(mb, 2, -31, y, 86.75, 15, CE2 - y, 0.3, WALNUT, 7);
+    for (let sd = -1; sd <= 1; sd += 2) mb.box(sd * 31, CE2 - 0.6, 86.55, 15, 0.08, 0.1, WARM, 2);
+    fur(2, 'tvConsole', 31, y, 85.9, P, { s: [3.0, 1, 1.2] });
+    tv(2, 'ship', 31, y + 3.0, 86.15, P, 5.0, 31, 79, 7.5);
+    for (let sd = -1; sd <= 1; sd += 2) fur(2, 'speaker', 31 + sd * 5.6, y, 85.7, P, { s: 1.5 });
+    for (let row = 0; row < 2; row++) for (let k = 0; k < 5; k++) fur(2, 'recliner', 31 + (k - 2) * 1.12, y, 77.5 - row * 3.4, 0);
+    fur(2, 'plantPalm', 24.5, y, 85.5, 0, { s: 1.3 }); fur(2, 'plantPalm', 37.5, y, 85.5, 2, { s: 1.3 });
+    // 2階の左: 遊びの部屋（ビリヤード台と下がる灯り、カードの丸テーブル、革のソファ、酒の棚、柱時計）
+    fur(2, 'poolTable', -31, y, 77, 0);
+    for (let k = -1; k <= 1; k++) {
+      fur(2, 'pendant', -31 + k * 0.95, y + 3.4, 77, 0, { s: 1.2 }, true);
+      mb.cyl(-31 + k * 0.95, (y + 3.4 + CE2) / 2, 77, 0.012, CE2 - y - 3.4, BLACK, 11, 0, 0, true);
+    }
+    fur(2, 'roundDining', -39, y, 71.5, 0);
+    for (let k = 0; k < 4; k++) { const a = k / 4 * 2 * P + P / 4; fur(2, 'diningChair', -39 + Math.sin(a) * 1.05, y, 71.5 + Math.cos(a) * 1.05, a + P); }
+    fur(2, 'chesterfield', -23.6, y, 77, -H2);
+    fur(2, 'sideTable', -23.6, y, 79.6, 0); fur(2, 'tableLamp', -23.6, y + 0.57, 79.6, 0, null, true);
+    for (let k = 0; k < 2; k++) fur(2, 'wineRack', -36.2 + k * 1.35, y, 85.75, P);
+    fur(2, 'clock', -33.6, y, 85.8, P);
+    fur(2, 'globe', -26, y, 71.5, 0.6);
+    // 1階の右の前: ジム（窓を向いて走る台・自転車・ダンベルとベンチ・マッサージ椅子）
+    y = FL1;
+    mb.box(47, y + 0.012, 71, 14, 0.02, 18, [0.13, 0.13, 0.14], 6);
+    for (let k = 0; k < 3; k++) fur(1, 'treadmill', 50.5, y, 64 + k * 2.1, -H2);
+    for (let k = 0; k < 2; k++) fur(1, 'exerciseBike', 50.8, y, 71.0 + k * 1.6, H2);
+    fur(1, 'weightRack', 44, y, 79.4, P); fur(1, 'weightBench', 44, y, 76.6, H2);
+    for (let k = 0; k < 2; k++) fur(1, 'massageChair', 41.2, y, 64.2 + k * 2.2, -H2);
+    fur(1, 'plantFig', 40.5, y, 79.2, 0, { s: 1.2 });
+    // 1階の左の前: キッチン（壁ぎわの台所2つ・冷蔵庫2台・アイランドと椅子）
+    const kx = -(xIn(FL1 + 0.3, 70) - 0.4);
+    fur(1, 'kitchenRun', kx + 0.31, y, 68.2, H2); fur(1, 'kitchenRun', kx + 0.31, y, 71.8, H2);
+    fur(1, 'fridge', kx + 0.36, y, 74.1, H2); fur(1, 'fridge', kx + 0.36, y, 75.02, H2);
+    fur(1, 'espresso', kx + 0.24, y + 0.92, 69.65, H2, { s: 0.9 }, true);
+    fur(1, 'island', kx + 3.0, y, 70, H2);
+    for (let k = 0; k < 3; k++) fur(1, 'barStool', kx + 4.05, y, 69.2 + k * 0.8, -H2);
+    fur(1, 'plantPalm', kx + 0.8, y, 77, 0);
+    // 主寝室: ベッドに向いたテレビ、たんす2つ、鏡台、鉢植え
+    fur(1, 'tvConsole', 40, y, 136.8, 0, { s: [1.6, 1, 1] });
+    tv(1, 'shipBed', 40, y + 1.17, 136.85, 0, 1.5, 40, 139.2, 2.6);
+    fur(1, 'wardrobe', 47, y, 121.62, 0, { s: [1, 1.3, 1] }); fur(1, 'wardrobe', 49.05, y, 121.62, 0, { s: [1, 1.3, 1] });
+    fur(1, 'dresser', 23.8, y, 121.56, 0);
+    fur(1, 'plantFig', 53, y, 124, 0, { s: 1.2 }); fur(1, 'plantFig', 21, y, 168, 1, { s: 1.2 });
+    // 浴室: 洗面台・置き型の浴槽・マッサージ椅子・鉢植え
+    fur(1, 'vanity', -26, y, 121.6, 0, { s: 1.3 });
+    fur(1, 'bathtub', -28, y, 160, 0.25, { s: 1.15 });
+    fur(1, 'massageChair', -50, y, 128, P * 0.75); fur(1, 'massageChair', -47.6, y, 126.6, P * 0.85);
+    fur(1, 'plantPalm', -31.5, y, 122.6, 0, { s: 1.2 });
+    // 2階 書斎: 机と画面、地球儀
+    y = FL2;
+    for (let sd = -1; sd <= 1; sd += 2) {
+      fur(2, 'desk', sd * 24, y, 158, 0); fur(2, 'officeChair', sd * 24, y, 158.9, P); fur(2, 'computer', sd * 24, y + 0.76, 158, 0, null, true);
+      fur(2, 'globe', sd * 25.5, y, 129, sd);
+    }
+  }
+
+  // ---- 外の部品: エンジン（流線形の筒と噴射口）・それを支える腕・アンテナ・航行灯 ----
+  function buildExterior(ext, eng) {
+    const prof = [];
+    const L = ENG.z1 - ENG.z0;
+    for (let k = 0; k <= 40; k++) {
+      const t = k / 40, z = ENG.z0 + L * t;
+      // 後ろ（噴射口）は少し細く、前はとがる
+      const r = ENG.r * (t < 0.12 ? 0.80 + 0.2 * smooth(0, 0.12, t) : t > 0.62 ? Math.sqrt(Math.max(0, 1 - sq((t - 0.62) / 0.38))) : 1);
+      prof.push(new THREE.Vector2(Math.max(0.001, r), z));
+    }
+    const lathe = new THREE.LatheGeometry(prof, 48);
+    for (let sd = -1; sd <= 1; sd += 2) {
+      // LatheGeometry は y 軸まわり。その y を船の z に倒す
+      const Mz = new THREE.Matrix4().set(1, 0, 0, sd * ENG.x, 0, 0, -1, ENG.y, 0, 1, 0, 0, 0, 0, 0, 1);
+      ext.geo(lathe, Mz, [0.90, 0.91, 0.93], 3);
+      ext.geo(ringOf(ENG.r * 0.80, 0.35), mat(sd * ENG.x, ENG.y, ENG.z0 + 0.4), [0.95, 0.74, 0.40], 9);
+      ext.geo(ringOf(ENG.r + 0.08, 0.22), mat(sd * ENG.x, ENG.y, ENG.z0 + 30), [0.95, 0.74, 0.40], 9);
+      ext.cyl(sd * ENG.x, ENG.y, ENG.z0 + 1.2, ENG.r * 1.5, 2.4, [0.05, 0.055, 0.065], 6, Math.PI / 2, 0);
+      eng.geo(new THREE.CircleGeometry(ENG.r * 0.72, 40), mat(sd * ENG.x, ENG.y, ENG.z0 - 0.05, 0, Math.PI, 0), [0.45, 0.80, 1.0], 2);
+      // 腕（本体とエンジンをつなぐ、平たい流線形）
+      ext.geo(G.sph, mat(sd * (ENG.x - 7.5), ENG.y + 0.5, 92, 0, 0, sd * 0.25, 16, 4.2, 96), [0.90, 0.91, 0.93], 3);
+      // 航行灯（左 赤・右 緑）
+      ext.sph(sd * (bodyW(110) + 0.4), bodyYB(110), 110, 0.8, 0.8, 0.8, sd < 0 ? [1, 0.12, 0.1] : [0.1, 1, 0.25], 2);
+      ext.sph(sd * (ENG.x + ENG.r * 0.6), ENG.y + ENG.r * 0.6, ENG.z0 + 40, 0.5, 0.5, 0.5, [1, 1, 1], 2);
+    }
+    // 屋根のアンテナと赤い灯り、船首と船尾の白い灯り
+    ext.cyl(0, bodyT(150) + 2.6, 150, 0.35, 5.5, [0.05, 0.055, 0.065], 6, 0, 0, true);
+    ext.sph(0, bodyT(150) + 5.6, 150, 0.7, 0.7, 0.7, [1, 0.2, 0.15], 2);
+    ext.sph(0, bodyYB(Z_BOW - 1) , Z_BOW + 0.3, 0.8, 0.8, 0.8, [1, 1, 1], 2);
+    ext.sph(0, SYC, Z_STERN - 0.4, 0.8, 0.8, 0.8, [1, 1, 1], 2);
   }
   SK.craftParts = function (mb, M, styOut) {
     unitGeos();
@@ -696,216 +1822,6 @@
     P(G.cyl, 0, 0.35, 6.9, Math.PI / 2, 0, 0, 0.9, 0.5, 0.9, [1.0, 0.6, 0.25], 2);
   };
 
-  // ================= 部屋の中の物と、当たり判定・使える場所 =================
-  //  場所の番号: 0 = ガラスの球（海とビーチ）, 1 = 本体の1階, 2 = 本体の2階
-  //  solids[場所] = [{ x0, x1, y0, y1, z0, z1 }]（乗れる上面と、ぶつかる横の面）。spots = [{ id, deck, p: [x, y, z], r }]
-  const solids = { 0: [], 1: [], 2: [] }, spots = [];
-  const solid = function (deck, x0, x1, y0, y1, z0, z1) { solids[deck].push({ x0: Math.min(x0, x1), x1: Math.max(x0, x1), y0: y0, y1: y1, z0: Math.min(z0, z1), z1: Math.max(z0, z1) }); };
-  const spot = function (id, deck, x, y, z, r) { spots.push({ id: id, deck: deck, p: [x, y, z], r: r }); };
-  SK.solids = solids; SK.spots = spots;
-  function sbox(mb, deck, x, y0, z, sx, sy, sz, col, sty) {
-    mb.box(x, y0 + sy / 2, z, sx, sy, sz, col, sty);
-    solid(deck, x - sx / 2, x + sx / 2, y0, y0 + sy, z - sz / 2, z + sz / 2);
-  }
-  // エレベーターの箱（ガラスの筒）。facing: 乗り場の向き（0 = +z）
-  SK.ELEV = {};
-  function elevator(mb, glass, deck, x, y, z, facing) {
-    mb.cyl(x, y + 0.1, z, 5.0, 0.2, [0.55, 0.58, 0.62], 0);
-    mb.cyl(x, y + 3.4, z, 5.0, 0.4, [0.55, 0.58, 0.62], 0);
-    mb.geo(G.ring, mat(x, y + 0.25, z, Math.PI / 2, 0, 0, 5.1, 5.1, 5.1), [0.3, 0.9, 1.0], 2);
-    mb.geo(G.ring, mat(x, y + 3.2, z, Math.PI / 2, 0, 0, 5.1, 5.1, 5.1), [0.3, 0.9, 1.0], 2);
-    for (let k = 0; k < 4; k++) { const a = k / 4 * TAU + Math.PI / 4; mb.box(x + Math.cos(a) * 2.45, y + 1.75, z + Math.sin(a) * 2.45, 0.18, 3.3, 0.18, [0.5, 0.52, 0.56], 0); }
-    glass.geo(new THREE.CylinderGeometry(2.42, 2.42, 3.2, 32, 1, true), mat(x, y + 1.8, z), [1, 1, 1], 0);
-    solid(deck, x - 2.5, x + 2.5, y, y + 3.6, z - 2.5, z + 2.5);
-    spot('elev', deck, x + Math.sin(facing) * 3.6, y, z + Math.cos(facing) * 3.6, 2.6);
-    SK.ELEV[deck] = [x, z];
-  }
-  SK.planters = [];
-  // 本体の中の、z の所での内側の半分の幅
-  function innerHalf(z) { let w = 0; for (let x = 0; x < BODY.a; x += 0.25) if (eggVal(x, z, BODY.inset) < 1) w = x; return w; }
-
-  // ---- ガラスの球の中: ビーチ（ドアの前）、桟橋と飛込み板、パラソル、ヤシ（buildFlora）、夜の灯り、クラゲの案内台 ----
-  function buildDomeProps(mb, glass, holo) {
-    // 自動ドアの枠（本体の後ろの面）と、足もとの敷居
-    for (let sd = -1; sd <= 1; sd += 2) mb.box(sd * 3.9, (FL1 + DOOR_TOP) / 2, DOOR_Z - 0.3, 0.5, DOOR_TOP - FL1 + 0.4, 0.6, [0.3, 0.9, 1.0], 2);
-    mb.box(0, DOOR_TOP + 0.2, DOOR_Z - 0.3, 8.3, 0.4, 0.6, [0.3, 0.9, 1.0], 2);
-    sbox(mb, 0, 0, FL1 - 0.3, DOOR_Z + 1.1, 7.2, 0.3, 3.0, [0.4, 0.42, 0.46], 0);
-    // クラゲの案内台（ドアの右の手前）
-    const KX = 9, KZ = 35, yK = floorY(KX, KZ);
-    sbox(mb, 0, KX, yK, KZ, 1.4, 1.1, 0.9, [0.85, 0.87, 0.9], 4);
-    mb.box(KX, yK + 1.15, KZ, 1.5, 0.08, 1.0, [0.2, 0.25, 0.3], 4);
-    holo.geo(G.sph, mat(KX, yK + 2.3, KZ, 0, 0, 0, 1.2, 0.8, 1.2), [0.9, 0.4, 1.0], 0);
-    holo.geo(new THREE.CylinderGeometry(0.02, 0.02, 1.2, 4), mat(KX - 0.2, yK + 1.6, KZ), [0.9, 0.4, 1.0], 0);
-    holo.geo(new THREE.CylinderGeometry(0.02, 0.02, 1.1, 4), mat(KX + 0.2, yK + 1.65, KZ + 0.1), [0.5, 0.9, 1.0], 0);
-    spot('jelly', 0, KX, yK, KZ - 2.2, 2.4);
-    // 桟橋（x = -26。遠浅の海を渡って、深くなる所まで）と飛込み板
-    const PX = -26, PZ0 = -32, PZ1 = 28;
-    sbox(mb, 0, PX, -3, PZ1 + 2, 4, 3 + 1.5, 4, [0.62, 0.46, 0.30], 4);
-    sbox(mb, 0, PX, -4, (PZ0 + PZ1) / 2, 4, 4 + 1.3, PZ1 - PZ0, [0.62, 0.46, 0.30], 4);
-    for (let z = PZ0 + 2; z <= PZ1; z += 6) for (let sd = -1; sd <= 1; sd += 2) {
-      const yb = floorY(PX + sd * 2.1, z);
-      mb.box(PX + sd * 2.1, (yb + 1.0) / 2, z, 0.35, 1.0 - yb, 0.35, [0.40, 0.30, 0.20], 4);
-    }
-    for (let sd = -1; sd <= 1; sd += 2) {
-      mb.box(PX + sd * 1.9, 2.2, (PZ0 + PZ1) / 2, 0.12, 0.12, PZ1 - PZ0, [0.85, 0.85, 0.85], 4);
-      for (let z = PZ0 + 1; z <= PZ1; z += 4) mb.box(PX + sd * 1.9, 1.75, z, 0.1, 0.9, 0.1, [0.85, 0.85, 0.85], 4);
-      solid(0, PX + sd * 1.9 - 0.15, PX + sd * 1.9 + 0.15, 1.3, 3.6, PZ0, PZ1);
-    }
-    sbox(mb, 0, PX, 1.3, PZ0 - 2.5, 1.0, 0.25, 5, [0.95, 0.95, 0.95], 4);
-    mb.box(PX, 1.0, PZ0 - 0.4, 0.5, 0.6, 0.5, [0.5, 0.5, 0.55], 4);
-    // パラソルと寝椅子
-    const PARA = [[0.92, 0.26, 0.22], [0.22, 0.52, 0.92], [0.97, 0.82, 0.22], [0.96, 0.96, 0.96], [0.20, 0.72, 0.62], [0.97, 0.52, 0.20]];
-    [[-40, 26], [-14, 31], [18, 30], [32, 26], [46, 22], [-48, 20]].forEach(function (q, k) {
-      const x = q[0], z = q[1];
-      if (domeVal(x, 4, z, 2) > 1 || floorY(x, z) < 0.6) return;
-      const y = floorY(x, z);
-      mb.cyl(x, y + 1.3, z, 0.12, 2.6, [0.9, 0.9, 0.9], 4, 0, 0, true);
-      mb.geo(G.cone, mat(x, y + 2.75, z, 0, 0, 0, 3.6, 0.7, 3.6), PARA[k % PARA.length], 4);
-      for (let sd = -1; sd <= 1; sd += 2) {
-        const lx = x + sd * 1.3, ly = floorY(lx, z - 1.5);
-        sbox(mb, 0, lx, ly, z - 1.5, 0.8, 0.35, 2.0, [0.96, 0.95, 0.92], 4);
-        mb.box(lx, ly + 0.6, z - 0.4, 0.8, 0.6, 0.15, [0.96, 0.95, 0.92], 4);
-      }
-    });
-    // 夜の灯り
-    [[-20, 36], [20, 35], [-36, 31], [38, 30]].forEach(function (q) {
-      const x = q[0], z = q[1];
-      if (domeVal(x, 4, z, 2) > 1) return;
-      const y = floorY(x, z);
-      mb.cyl(x, y + 1.6, z, 0.16, 3.2, [0.3, 0.32, 0.35], 4, 0, 0, true);
-      mb.sph(x, y + 3.35, z, 0.5, 0.5, 0.5, [1.0, 0.85, 0.55], 2);
-      solid(0, x - 0.2, x + 0.2, y, y + 3.5, z - 0.2, z + 0.2);
-    });
-  }
-
-  // ---- 本体の1階: ロビー（ドアの内側）、ラウンジとバー、寝室と浴室、採掘艇の格納庫（船首側） ----
-  function buildDeck1Props(mb, glass, holo) {
-    const y = FL1, PART = [0.88, 0.89, 0.92];
-    elevator(mb, glass, 1, 0, y, 66, Math.PI);
-    [[-12, 50], [12, 50]].forEach(function (q) { sbox(mb, 1, q[0], y, q[1], 2.6, 0.9, 2.6, [0.85, 0.86, 0.9], 1); SK.planters.push([q[0], y + 0.9, q[1], 1]); });
-    // ラウンジ: 輪の形のソファ（後ろを開ける）とホログラムの台
-    const LC = [0, 100];
-    for (let k = 0; k < 11; k++) {
-      const a = (k / 11) * (TAU - 1.3) + 0.65 - Math.PI / 2, x = LC[0] + Math.cos(a) * 8.5, z = LC[1] - Math.sin(a) * 8.5;
-      mb.box(x, y + 0.25, z, 2.6, 0.5, 1.6, [0.24, 0.26, 0.34], 0, -a + Math.PI / 2);
-      mb.box(x, y + 0.55, z, 2.4, 0.25, 1.4, [0.85, 0.86, 0.9], 1, -a + Math.PI / 2);
-      mb.box(LC[0] + Math.cos(a) * 9.4, y + 0.8, LC[1] - Math.sin(a) * 9.4, 2.6, 1.6, 0.4, [0.24, 0.26, 0.34], 0, -a + Math.PI / 2);
-      solid(1, x - 1.1, x + 1.1, y, y + 0.68, z - 1.1, z + 1.1);
-    }
-    mb.cyl(LC[0], y + 0.45, LC[1], 5.2, 0.9, [0.30, 0.32, 0.38], 0);
-    mb.geo(G.ring, mat(LC[0], y + 0.92, LC[1], Math.PI / 2, 0, 0, 5.3, 5.3, 5.3), [0.3, 0.9, 1.0], 2);
-    solid(1, LC[0] - 2.6, LC[0] + 2.6, y, y + 0.9, LC[1] - 2.6, LC[1] + 2.6);
-    SK.loungeHolo = [LC[0], y + 3.2, LC[1]];
-    // バー
-    sbox(mb, 1, -38, y, 100, 2.2, 1.15, 22, [0.20, 0.21, 0.25], 0);
-    mb.box(-38, y + 1.2, 100, 2.6, 0.1, 22.4, [0.85, 0.86, 0.9], 1);
-    mb.box(-36.85, y + 0.6, 100, 0.08, 0.15, 21.6, [0.6, 0.4, 1.0], 2);
-    sbox(mb, 1, -48, y, 100, 1.2, 3.6, 22, [0.16, 0.17, 0.2], 0);
-    for (let k = 0; k < 18; k++) {
-      const z = 90.5 + k * 1.1, c = [[1, 0.4, 0.3], [0.3, 1, 0.5], [0.4, 0.6, 1], [1, 0.85, 0.3]][k % 4];
-      mb.box(-47.2, y + 1.6 + (k % 2) * 1.1, z, 0.3, 0.7, 0.3, c, 2);
-    }
-    for (let k = 0; k < 5; k++) { const z = 92 + k * 4; mb.cyl(-35.2, y + 0.4, z, 0.7, 0.8, [0.85, 0.86, 0.9], 1); solid(1, -35.6, -34.8, y, y + 0.8, z - 0.4, z + 0.4); }
-    [[30, 82], [-24, 82], [44, 112]].forEach(function (q) { sbox(mb, 1, q[0], y, q[1], 2.6, 0.9, 2.6, [0.85, 0.86, 0.9], 1); SK.planters.push([q[0], y + 0.9, q[1], 1]); });
-    // 寝室（右）と浴室（左）: 仕切りの壁（真ん中に戸口）
-    for (let sd = -1; sd <= 1; sd += 2) {
-      sbox(mb, 1, sd * 18, y, 128, 1, CE1 - y, 16, PART, 1);
-      sbox(mb, 1, sd * 18, y, 158, 1, CE1 - y, 14, PART, 1);
-      const h1 = innerHalf(120) + 0.3, h2 = innerHalf(165) + 0.3;
-      sbox(mb, 1, sd * (18 + h1) / 2, y, 120, h1 - 18, CE1 - y, 1, PART, 1);
-      sbox(mb, 1, sd * (18 + h2) / 2, y, 165, h2 - 18, CE1 - y, 1, PART, 1);
-      mb.box(sd * 17.4, y + 2.8, 136, 0.1, 5.6, 0.15, [0.3, 0.9, 1.0], 2);
-      mb.box(sd * 17.4, y + 2.8, 151, 0.1, 5.6, 0.15, [0.3, 0.9, 1.0], 2);
-    }
-    // 寝室: 丸いベッド
-    mb.cyl(38, y + 0.35, 145, 9, 0.7, [0.20, 0.22, 0.26], 0);
-    mb.cyl(38, y + 0.85, 145, 8.4, 0.35, [0.95, 0.95, 0.97], 1);
-    mb.geo(G.ring, mat(38, y + 0.12, 145, Math.PI / 2, 0, 0, 9.4, 9.4, 9.4), [0.6, 0.4, 1.0], 2);
-    for (let k = 0; k < 3; k++) mb.box(35 + k * 3, y + 1.25, 148, 2.4, 0.5, 1.4, [0.75, 0.78, 0.88], 1);
-    solid(1, 33.5, 42.5, y, y + 1.05, 140.5, 149.5);
-    sbox(mb, 1, 38, y, 150.6, 10, 3.2, 0.6, [0.30, 0.33, 0.40], 0);
-    mb.box(38, y + 2.9, 150.25, 9, 0.1, 0.1, [0.6, 0.4, 1.0], 2);
-    spot('bed', 1, 38, y, 138, 4.5);
-    // 浴室: 丸いジャグジー
-    mb.cyl(-38, y + 0.5, 142, 9, 1.0, [0.85, 0.87, 0.9], 1);
-    holo.geo(new THREE.CircleGeometry(4.0, 32), mat(-38, y + 0.95, 142, -Math.PI / 2, 0, 0), [0.15, 0.55, 0.8], 0);
-    mb.geo(G.ring, mat(-38, y + 1.02, 142, Math.PI / 2, 0, 0, 9.1, 9.1, 9.1), [0.3, 0.9, 1.0], 2);
-    solid(1, -42.5, -33.5, y, y + 1.0, 137.5, 146.5);
-    // 格納庫との仕切り（真ん中に口）
-    const hw = innerHalf(172) + 0.3;
-    sbox(mb, 1, -(6 + hw) / 2, y, 172, hw - 6, CE1 - y, 1, [0.80, 0.82, 0.86], 1);
-    sbox(mb, 1, (6 + hw) / 2, y, 172, hw - 6, CE1 - y, 1, [0.80, 0.82, 0.86], 1);
-    mb.box(0, y + 6.75, 172, 12, 2.5, 1, [0.80, 0.82, 0.86], 1);
-    mb.box(0, y + 5.4, 171.4, 12, 0.15, 0.1, [0.3, 0.9, 1.0], 2);
-    for (let sd = -1; sd <= 1; sd += 2) mb.box(sd * 6.05, y + 2.7, 171.4, 0.15, 5.4, 0.1, [0.3, 0.9, 1.0], 2);
-    // 格納庫: 床の線、発進口の枠（船首）、積み荷、操作盤、採掘艇（機首は船首の方）
-    mb.box(0, y + 0.02, 205, 16, 0.04, 22, [0.95, 0.75, 0.12], 0);
-    mb.box(0, y + 0.03, 205, 15.2, 0.04, 21.2, [0.28, 0.30, 0.33], 0);
-    for (let z = 180; z <= 228; z += 6) mb.box(0, y + 0.04, z, 0.4, 0.04, 2.5, [0.95, 0.75, 0.12], 2);
-    mb.box(0, CE1 - 0.6, 230, 24, 0.5, 0.3, [1.0, 0.55, 0.15], 2);
-    for (let sd = -1; sd <= 1; sd += 2) mb.box(sd * 12, y + 3.7, 230, 0.5, 7.4, 0.3, [1.0, 0.55, 0.15], 2);
-    for (let k = 0; k < 8; k++) {
-      const sd = k % 2 ? 1 : -1, z = 180 + Math.floor(k / 2) * 6, n = 1 + (k * 7) % 3;
-      for (let q = 0; q < n; q++) sbox(mb, 1, sd * (30 + (k % 3) * 3), y + q * 2.2, z, 3.4, 2.2, 3.4, q % 2 ? [0.55, 0.40, 0.20] : [0.25, 0.42, 0.55], 0);
-    }
-    sbox(mb, 1, 14, y, 182, 3, 1.1, 1.2, [0.4, 0.42, 0.46], 0);
-    mb.box(14, y + 1.3, 181.6, 2.8, 0.9, 0.08, [0.3, 0.9, 1.0], 8);
-    SK.craftParts(mb, mat(0, y + 0.3, 205, 0, 0, 0), 0);
-    solid(1, -8, 8, y, y + 3.5, 197, 213);
-    spot('craft', 1, 0, y, 191, 4.5);
-    // 天井の光の帯
-    for (let z = 50; z <= 220; z += 10) {
-      let w = 0;
-      for (let x = 0; x < BODY.a; x += 0.5) if (eggVal(x, z, BODY.inset + 6) < 1) w = 2 * x;
-      if (w > 1) mb.box(0, CE1 - 0.06, z, w, 0.08, 0.5, [0.95, 0.97, 1.0], 2);
-    }
-  }
-
-  // ---- 本体の2階: 展望ラウンジ（後ろの窓からガラスの球を見下ろす）、ブリッジ（星図・操縦席・計器） ----
-  function buildDeck2Props(mb, glass, holo) {
-    const y = FL2;
-    elevator(mb, glass, 2, 0, y, 66, 0);
-    // 展望ラウンジ: 後ろの窓を向いたソファの列
-    for (let k = -3; k <= 3; k++) {
-      if (k === 0) continue;
-      const x = k * 7, z = 54;
-      mb.box(x, y + 0.25, z, 5, 0.5, 1.8, [0.24, 0.26, 0.34], 0);
-      mb.box(x, y + 0.55, z, 4.8, 0.25, 1.6, [0.85, 0.86, 0.9], 1);
-      mb.box(x, y + 0.8, z + 1.0, 5, 1.6, 0.4, [0.24, 0.26, 0.34], 0);
-      solid(2, x - 2.5, x + 2.5, y, y + 0.68, z - 0.9, z + 1.2);
-    }
-    [[-24, 60], [24, 60], [-30, 120], [30, 120]].forEach(function (q) { sbox(mb, 2, q[0], y, q[1], 2.6, 0.9, 2.6, [0.85, 0.86, 0.9], 1); SK.planters.push([q[0], y + 0.9, q[1], 1]); });
-    // 星図の台
-    mb.cyl(0, y + 0.5, 150, 6.0, 1.0, [0.24, 0.26, 0.32], 0);
-    mb.geo(G.ring, mat(0, y + 1.02, 150, Math.PI / 2, 0, 0, 6.1, 6.1, 6.1), [0.3, 0.9, 1.0], 2);
-    solid(2, -3, 3, y, y + 1.0, 147, 153);
-    SK.mapHolo = [0, y + 2.6, 150];
-    spot('map', 2, 0, y, 150, 4.6);
-    // 操縦席（前を向く）
-    sbox(mb, 2, 0, y, 196, 1.8, 0.7, 1.8, [0.20, 0.22, 0.27], 0);
-    mb.box(0, y + 1.4, 195.1, 1.8, 1.6, 0.3, [0.20, 0.22, 0.27], 0);
-    mb.box(0, y + 0.75, 196.2, 1.6, 0.12, 1.5, [0.85, 0.86, 0.9], 1);
-    for (let sd = -1; sd <= 1; sd += 2) { mb.box(sd * 1.05, y + 1.05, 196.4, 0.3, 0.2, 1.4, [0.3, 0.32, 0.38], 0); mb.box(sd * 1.05, y + 1.16, 197, 0.24, 0.04, 0.3, [0.3, 0.9, 1.0], 2); }
-    spot('helm', 2, 0, y, 193.5, 2.6);
-    SK.helmSeat = [0, y + 0.7, 196];
-    for (let k = -5; k <= 5; k++) {
-      const a = k * 0.18, x = Math.sin(a) * 9.5, z = 198 + Math.cos(a) * 9.5;
-      mb.box(x, y + 0.55, z, 1.9, 1.1, 1.3, [0.22, 0.24, 0.30], 0, a);
-      mb.geo(G.box, mat(x, y + 1.25, z - Math.cos(a) * 0.2, -0.6, a, 0, 1.7, 0.06, 0.9), k % 3 ? [0.3, 0.9, 1.0] : [1.0, 0.6, 0.2], 8);
-      solid(2, x - 1.0, x + 1.0, y, y + 1.1, z - 0.8, z + 0.8);
-    }
-    for (let sd = -1; sd <= 1; sd += 2) {
-      sbox(mb, 2, sd * 20, y, 168, 1.3, 1.05, 16, [0.22, 0.24, 0.30], 0);
-      mb.geo(G.box, mat(sd * 19.6, y + 1.2, 168, 0, 0, sd * 0.6, 0.06, 0.9, 15), [0.3, 0.9, 1.0], 8);
-    }
-    SK.warpHolo = [0, y + 4.7, 165];
-    for (let z = 50; z <= 220; z += 10) {
-      let w = 0;
-      for (let x = 0; x < BODY.a; x += 0.5) if (eggVal(x, z, BODY.inset + 6) < 1) w = 2 * x;
-      if (w > 1) mb.box(0, CE2 - 0.06, z, w, 0.08, 0.5, [0.95, 0.97, 1.0], 2);
-    }
-  }
-
   // ================= 組み立て =================
   SK.build = function () {
     unitGeos();
@@ -913,58 +1829,59 @@
     root.matrixAutoUpdate = false;
     const mats = SK.mats = {};
     mats.main = shipMaterial(VS, FS, { vertexColors: true });
+    mats.ext = shipMaterial(VS, EXT_FS, { vertexColors: true });
+    mats.hull = shipMaterial(HULL_VS, HULL_FS, { defines: { PART: 0 }, side: THREE.DoubleSide });
+    mats.domeGlass = shipMaterial(HULL_VS, HULL_FS, { defines: { PART: 1 }, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+    mats.hullWin = shipMaterial(HULL_VS, HULL_FS, { defines: { PART: 2 }, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+    mats.shellIn = shipMaterial(BED_VS, SHELLIN_FS, {});
     mats.bed = shipMaterial(BED_VS, BED_FS, {});
     mats.glassBed = shipMaterial(BED_VS, BED_FS, { defines: { GLASS: 1 }, transparent: true, depthWrite: false, side: THREE.DoubleSide });
-    mats.glassOut = shipMaterial(BED_VS, GLASSOUT_FS, { transparent: true, depthWrite: false });
-    mats.dome = shipMaterial(BED_VS, DOME_FS, { transparent: true, depthWrite: false, side: THREE.DoubleSide });
     mats.water = shipMaterial(WATER_VS, WATER_FS, { transparent: true, side: THREE.DoubleSide, depthWrite: false });
     mats.win = shipMaterial(VS, WIN_FS, { vertexColors: true, transparent: true, side: THREE.DoubleSide, depthWrite: false });
     mats.holo = shipMaterial(VS, HOLO_FS, { vertexColors: true, transparent: true, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
     mats.eng = shipMaterial(VS, ENG_FS, { vertexColors: true });
 
-    const out = new MB(), inn = new MB(), glass = new MB(), holo = new MB(), eng = new MB();
-    const dome = buildDome();
-    buildBody(out, inn, glass);
-    // 両わきのエンジン（後ろ向きに噴く）、それを支える腕、背びれ、アンテナ、航行灯
-    for (let sd = -1; sd <= 1; sd += 2) {
-      const x = sd * 78, yE = BY + 4;
-      out.cyl(x, yE, 100, 20, 100, PEARL, 3, Math.PI / 2, 0);
-      out.geo(G.cone, mat(x, yE, 157, Math.PI / 2, 0, 0, 20, 14, 20), PEARL, 3);
-      out.cyl(x, yE, 48.5, 17, 3, DARK, 6, Math.PI / 2, 0);
-      out.geo(G.torus, mat(x, yE, 60, 0, 0, 0, 20.5, 20.5, 20.5), NAVY, 3);
-      eng.geo(new THREE.CircleGeometry(7.2, 32), mat(x, yE, 46.9, 0, Math.PI, 0), [0.35, 0.75, 1.0], 2);
-      out.box(sd * 66.3, yE, 100, 3.6, 3, 30, NAVY, 3);
-      out.box(sd * (BODY.a + 0.5), BY + 9, 110, 0.6, 0.6, 0.6, sd < 0 ? [1, 0.1, 0.1] : [0.1, 1, 0.2], 2);
-    }
-    const fin = new THREE.Matrix4().set(1.2, 0, 0, 0, 0, 10, 0, ROOF + 5, 0, -8, 30, 72, 0, 0, 0, 1);
-    out.geo(G.box, fin, WHITE, 3);
-    out.cyl(0, ROOF + 3, 175, 0.4, 6, DARK, 6, 0, 0, true);
-    out.sph(0, ROOF + 6.3, 175, 0.7, 0.7, 0.7, [1, 0.2, 0.15], 2);
-    out.box(0, BY + 4, Z_BOW + 0.5, 0.8, 0.8, 0.8, [1, 1, 1], 2);
-    // 部屋の中
+    const inn = new MB(), glass = new MB(), holo = new MB(), eng = new MB(), ext = new MB();
+    FB = COL.FURN ? new COL.FURN.Bag(COL.FURN.PAL_SHIP, 'sty') : null;
+    const hg = buildHullGeos(), dome = buildDome();
+    buildDecks(inn);
+    buildBulkhead(inn, glass);
+    buildExterior(ext, eng);
     buildDomeProps(inn, glass, holo);
     buildDeck1Props(inn, glass, holo);
     buildDeck2Props(inn, glass, holo);
+    buildExtras(inn);
 
     const mesh = function (geo, m, order) { const o = new THREE.Mesh(geo, m); o.renderOrder = order || 0; root.add(o); return o; };
     SK.meshes = {
-      out: mesh(out.build(), mats.main),
+      hull: mesh(hg.hull, mats.hull),
+      ext: mesh(ext.build(), mats.ext),
       inn: mesh(inn.build(), mats.main),
+      shellIn: mesh(dome.shellIn.build(true), mats.shellIn),
       bed: mesh(dome.bed.build(true), mats.bed),
       glassBed: mesh(dome.bed.build(true), mats.glassBed, 1),
-      glassOut: mesh(dome.out.build(true), mats.glassOut, 1),
-      dome: mesh(dome.up.build(true), mats.dome, 5),
       win: mesh(glass.build(), mats.win, 3),
+      hullWin: mesh(hg.win, mats.hullWin, 3),
       holo: mesh(holo.build(), mats.holo, 4),
+      domeGlass: mesh(hg.glass, mats.domeGlass, 5),
       eng: mesh(eng.build(), mats.eng),
     };
-    // 自動ドア（左右に開く2枚の戸）
-    const dmb = new MB();
-    dmb.box(0, 0, 0, 3.6, DOOR_TOP - FL1, 0.25, [0.85, 0.87, 0.9], 1);
-    dmb.box(0, 0, -0.14, 0.12, DOOR_TOP - FL1 - 0.6, 0.04, [0.3, 0.9, 1.0], 2);
-    const dg = dmb.build();
-    SK.doors = [new THREE.Mesh(dg, mats.main), new THREE.Mesh(dg, mats.main)];
-    SK.doors.forEach(function (d) { root.add(d); });
+    if (FB) SK.meshes.furn = mesh(FB.build(), mats.main);
+    // テレビの画面（動画。js/tv.js）。船といっしょに動く
+    if (COL.addTV) SK.tvList.forEach(function (t) {
+      const a = t.a, off = 0.003;
+      COL.addTV(root, t.id, a[3], a[4], [a[0] + Math.sin(t.ny) * off, a[1], a[2] + Math.cos(t.ny) * off], t.ny, null);
+    });
+    // 自動ドア（左右に開く2枚のガラスの戸。金の枠）
+    const dmb = new MB(), dgl = new MB(), DH = DOOR_TOP - FL1;
+    dmb.box(-1.75, 0, 0, 0.1, DH, 0.14, GOLD, 9);
+    dmb.box(1.75, 0, 0, 0.1, DH, 0.14, GOLD, 9);
+    dmb.box(0, DH / 2 - 0.05, 0, 3.6, 0.1, 0.14, GOLD, 9);
+    dmb.box(0, -DH / 2 + 0.06, 0, 3.6, 0.12, 0.14, GOLD, 9);
+    dmb.box(0, 0, -0.08, 0.06, 1.4, 0.04, GOLD, 9);
+    dgl.quad([-1.7, -DH / 2, 0], [1.7, -DH / 2, 0], [1.7, DH / 2, 0], [-1.7, DH / 2, 0], [1, 1, 1], 0, [0, 0, 1]);
+    const dg = dmb.build(), dg2 = dgl.build();
+    SK.doors = [0, 1].map(function () { const g = new THREE.Group(), gm = new THREE.Mesh(dg2, mats.win); gm.renderOrder = 3; g.add(new THREE.Mesh(dg, mats.main)); g.add(gm); root.add(g); return g; });
     SK.setDoor(0);
     buildWater(root, mats);
     buildFlora(root);
@@ -974,18 +1891,17 @@
     SK.root = root;
     return root;
   };
-  // 自動ドアの開き具合 k（0 閉 〜 1 開）
-  SK.DOOR_PZ = DOOR_Z + 1.2;
+  // 自動ドアの開き具合 k（0 閉 〜 1 開）。開くと壁の厚みの中へ引き込まれる
   SK.setDoor = function (k) {
     if (!SK.doors) return;
     SK.doors.forEach(function (d, i) {
       const sd = i === 0 ? -1 : 1;
-      d.position.set(sd * (1.8 + 3.5 * k), (FL1 + DOOR_TOP) / 2, SK.DOOR_PZ);
+      d.position.set(sd * (1.8 + 3.6 * k), (FL1 + DOOR_TOP) / 2, DOOR_PZ);
     });
   };
   // 海面: 球を y = 0 で切った楕円（ビーチの砂の下へ少しはみ出してよい）
   function buildWater(root, mats) {
-    const NU = 64, NW = 90, pos = [], k0 = Math.sqrt(1 - sq(SYC / SB));
+    const NU = 72, NW = 100, pos = [], k0 = Math.sqrt(1 - sq(SYC / SB));
     const pt = function (i, j) { const u = -1 + 2 * i / NU, w = -1 + 2 * j / NW, k = Math.sqrt(Math.max(0, 1 - w * w)); return [u * SA * k0 * k, 0, SZC + w * SC * k0]; };
     for (let i = 0; i < NU; i++) for (let j = 0; j < NW; j++) {
       const a = pt(i, j), b = pt(i + 1, j), c = pt(i + 1, j + 1), d = pt(i, j + 1);
@@ -1028,11 +1944,11 @@
     for (let x = -82; x < 82; x += 2.0) for (let z = -128; z < 30; z += 2.0) {
       const px = x + r() * 2, pz = z + r() * 2, v = r(), v2 = r(), v3 = r(), v4 = r(), v5 = r(), v6 = r();
       const g = floorY(px, pz), dep = -g;
-      if (dep < 1.2 || glassK(px, pz) > 0.05 || dep > 16 || domeVal(px, g, pz, 2) > 1) continue;
-      if (Math.abs(px + 26) < 4 && pz > -36 && pz < 32) continue;           // 桟橋の下はあける
-      const dens = Math.max(0, COL.fbm2 ? COL.fbm2(px / 30, pz / 30, 3, 77) - 0.42 : 0.2) * 5;
-      const lagoon = pz > -22 ? 1.6 : 1;                                    // 遠浅の海（サンゴ礁）はとくに多く
-      if (v > Math.min(0.9, dens * lagoon) * (dep < 1.6 ? 0.6 : 1)) continue;
+      if (dep < 1.2 || glassK(px, pz) > 0.05 || dep > 18 || domeVal(px, g, pz, 2) > 1) continue;
+      if (Math.abs(px + 30) < 4 && pz > -10 && pz < 30) continue;           // 桟橋の下はあける
+      const dens = Math.max(0, COL.fbm2 ? COL.fbm2(px / 30, pz / 30, 3, 77) - 0.40 : 0.2) * 5;
+      const lagoon = dep < 12 ? 1.7 : 1;                                    // 浅い斜面（サンゴ礁）はとくに多く
+      if (v > Math.min(0.92, dens * lagoon) * (dep < 1.6 ? 0.6 : 1)) continue;
       let kind = 'rock', acc = 0;
       for (let k = 0; k < CORAL_KIND.length; k++) { acc += CORAL_KIND[k][1]; if (v2 < acc) { kind = CORAL_KIND[k][0]; break; } }
       let s0 = 1;
@@ -1043,25 +1959,35 @@
       lists[kind].push({ x: px, y: g - 0.05, z: pz, sx: s * s0, sy: s * s0 * (0.8 + 0.4 * v5), sz: s * s0, col: col, yaw: v6 * TAU });
     }
     for (const k in lists) instanced(root, Kit.UNIT[k], sea, lists[k]);
-    // ヤシ: 高さを 9〜12m にそろえる
+    // ヤシ: ビーチ（ドアの前とパラソルをよけて）と、鉢のヤシ（球の中は空の光、部屋は室内の光）
     const palm = Kit.UNIT.palm;
     if (palm) {
       palm.computeBoundingBox();
-      const h = Math.max(1, palm.boundingBox.max.y - palm.boundingBox.min.y), list = [];
-      for (let k = 0; k < 120 && list.length < 14; k++) {
-        const z = 22 + r() * 18, x = (r() * 2 - 1) * 60;
-        if (floorY(x, z) < 0.8 || domeVal(x, floorY(x, z) + 11, z, 2) > 1) continue;
-        if (Math.abs(x) < 6 || (Math.abs(x - 9) < 3 && z > 32) || Math.abs(x + 26) < 4) continue;   // ドアの前・案内台・桟橋
+      const h = Math.max(1, palm.boundingBox.max.y - palm.boundingBox.min.y), list = [], listR = [];
+      for (let k = 0; k < 200 && list.length < 16; k++) {
+        const z = 27 + r() * 12, x = (r() * 2 - 1) * 48;
+        if (floorY(x, z) < 0.6 || domeVal(x, floorY(x, z) + 11, z, 3) > 1) continue;
+        if (Math.abs(x) < 17 && z > 31) continue;                              // ドアの前とチークの床
+        if (Math.abs(x + 9) < 2.5 && Math.abs(z - 31.6) < 2.5) continue;      // クラゲの案内台
+        if (Math.abs(x + 30) < 4) continue;                                    // 桟橋
+        if (z > 33 && [21, 34].some(function (c) { return Math.abs(Math.abs(x) - c) < 3.5; })) continue;   // カバナ
+        if (Math.abs(z - 30.5) < 3 && [9, 17, 42].some(function (c) { return Math.abs(Math.abs(x) - c) < 3.2; })) continue;   // 寝椅子
+        if (Math.abs(z - 30.8) < 2 && [12, 30].some(function (c) { return Math.abs(Math.abs(x) - c) < 1.5; })) continue;
         if (list.some(function (q) { return Math.hypot(q.x - x, q.z - z) < 7; })) continue;
-        const s = (8 + r() * 3) / h;
+        const s = (9 + r() * 3) / h;
         list.push({ x: x, y: floorY(x, z) - 0.1, z: z, sx: s, sy: s, sz: s, col: [1, 1, 1], yaw: r() * TAU });
         solid(0, x - 0.4, x + 0.4, floorY(x, z), floorY(x, z) + 6, z - 0.4, z + 0.4);
       }
+      SK.palms.forEach(function (q) {
+        const s = q[4] / h, it = { x: q[0], y: q[1], z: q[2], sx: s, sy: s, sz: s, col: [1, 1, 1], yaw: q[0] * 1.7 + q[2] };
+        if (q[3] === 0) list.push(it); else listR.push(it);
+      });
       instanced(root, palm, sea, list);
+      instanced(root, palm, room, listR);
     }
-    // 2階の植木
+    // 部屋の植木
     const shrub = Kit.UNIT.shrub;
-    if (shrub && SK.planters) instanced(root, shrub, room, SK.planters.map(function (q) { return { x: q[0], y: q[1], z: q[2], sx: 1.3, sy: 1.3, sz: 1.3, col: [1, 1, 1], yaw: q[0] }; }));
+    if (shrub && SK.planters) instanced(root, shrub, room, SK.planters.map(function (q) { const s = q[4] || 1.3; return { x: q[0], y: q[1], z: q[2], sx: s, sy: s, sz: s, col: [1, 1, 1], yaw: q[0] }; }));
   }
 
   // ---- 魚（コロニーの海と同じ6種類）。光の当たり方だけ船の照明に差し替える ----
@@ -1076,7 +2002,7 @@
       uniform mat4 shipInv;
       vec3 sunDirAt(vec3 wp) { return sunW; }
       vec3 lightAt(vec3 wp, vec3 n) { return ambCol * (0.76 + 0.24 * dot(n, upW)) + sunCol * max(dot(n, sunW), 0.0); }
-    ` + COMMON.replace('uniform float time, wmode, dayK;', 'uniform float wmode, dayK;') + COL.GL.NOISE2 + COL.GL.CAUSTIC;
+    ` + COMMON.replace('uniform float time, wmode, dayK, inDomeK;', 'uniform float wmode, dayK, inDomeK;') + COL.GL.NOISE2 + COL.GL.CAUSTIC;
     let body = FP.BODY;
     body = body.replace('float dpt = length(vWorld.xy) - COL_R;', 'vec3 locP = (shipInv * vec4(vWorld, 1.0)).xyz;\n      float dpt = -locP.y;');
     body = body.replace('caustic(vWorld.xz / 9.0, time * 0.7) * ck * 0.6 * max(dot(N, -normalize(vec3(vWorld.xy, 0.0))), 0.0)', 'caustic(locP.xz / 9.0, time * 0.7) * ck * 0.6 * max(dot(N, upW), 0.0)');
@@ -1098,13 +2024,13 @@
       root.add(mesh);
       fish.sp.push({ mesh: mesh, parm: parm, s: sp.s, n: sp.n, freq: S.freq });
     });
-    // 群れの居場所: サンゴのあたりと、ガラスの上
+    // 群れの居場所: サンゴの斜面のあたりと、ガラスの上
     const r = COL.rng(5150);
     for (let k = 0; k < FISH_SCHOOLS; k++) {
       let x = 0, z = 0, g = 0;
       for (let t = 0; t < 40; t++) {
         z = -110 + r() * 125; x = (r() * 2 - 1) * 68; g = floorY(x, z);
-        if (-g > 1.8 && domeVal(x, g / 2, z, 4) < 1 && Math.abs(x + 26) > 6) break;
+        if (-g > 2.2 && domeVal(x, g / 2, z, 4) < 1 && Math.abs(x + 30) > 6) break;
       }
       const si = k % FP.FISH.length, sp = FP.FISH[si];
       fish.schools.push({ x: x, z: z, si: si, cnt: Math.min(FPER, sp.n + Math.floor(r() * 3)), rad: 2 + r() * (sp.n > 6 ? 6 : 3),
@@ -1192,7 +2118,7 @@
   }
   function jellyTarget(r) {
     for (let t = 0; t < 30; t++) {
-      const z = -110 + r() * 95, x = (r() * 2 - 1) * 68, g = floorY(x, z);
+      const z = -110 + r() * 100, x = (r() * 2 - 1) * 68, g = floorY(x, z);
       if (-g < 5 || domeVal(x, g / 2, z, 4) > 1) continue;
       return [x, g + 2 + r() * (-g - 4), z];
     }
@@ -1242,7 +2168,7 @@
     holos.warp2.position.set(w[0], w[1], w[2]); holos.warp2.rotation.set(Math.PI / 2 + Math.sin(t) * 0.4, t * 0.9, 0);
   }
 
-  // ---- 毎フレーム: 1階の生き物（カメラが船の中か近いときだけ）とホログラム ----
+  // ---- 毎フレーム: 球の中の生き物（カメラが船の中か近いときだけ）とホログラム ----
   SK.update = function (dt, t, near1, shipM) {
     updateHolos(t);
     if (near1) { updateFish(t); updateJelly(dt, t); }
