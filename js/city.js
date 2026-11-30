@@ -261,6 +261,23 @@
       vec3 col;
       if (st == 5) {
         col = vCol * (0.30 + 0.55 * light) + vCol * vParm.z * (0.30 + 1.0 * night);
+      } else if (st == 10) {
+        // 光の線（リング・らせん・冠）: ゆっくり明るさが息をして、光のかたまりが線に沿って走る
+        float run = fract(vUV.x / 46.0 - time * 0.16 + fract(seed * 0.137));
+        float comet = smoothstep(0.0, 0.025, run) * (1.0 - smoothstep(0.025, 0.40, run));
+        float run2 = fract(vUV.x / 46.0 + time * 0.07 + 0.5 + fract(seed * 0.311));
+        float comet2 = smoothstep(0.0, 0.02, run2) * (1.0 - smoothstep(0.02, 0.22, run2));
+        float breath = 0.82 + 0.18 * sin(time * 1.1 + seed * 1.7);
+        col = vCol * (0.30 + 0.55 * light) + vCol * vParm.z * (0.30 + 1.0 * night) * (0.50 * breath + 1.25 * comet + 0.6 * comet2)
+            + vec3(1.0) * vParm.z * comet * comet * (0.25 + 0.6 * night);
+      } else if (st == 11) {
+        // 磨いた金属の骨組み（輪・外骨格・冠）: まわりの空と街を映し、日が当たると光る
+        vec3 rf = reflect(-V, N);
+        float fres = pow(1.0 - max(dot(N, V), 0.0), 4.0);
+        float spec = pow(max(dot(rf, ld), 0.0), 70.0) * sh;
+        col = vCol * light * 0.45 + cityEnv(rf, up, seed) * vCol * (0.30 + 0.55 * fres) + sunCol * spec * 0.9;
+        // 夜は、塔の光の色にうっすら照らされ、縁が光る
+        col += (glowCol * 0.22 * (0.4 + 0.6 * fres) + vCol * 0.05) * night;
       } else if (st == 3) {
         vec2 q = vRoof > 0.9 ? vTop : vUV;
         col = vCol * (0.90 + 0.20 * vnoise(q / 1.6 + seed)) * light;
@@ -1224,6 +1241,29 @@
     return geoFrom(buf);
   }
 
+  // 塔の部品: 直径 1・高さ 1 の形（位置・法線・壁に沿った長さ uv.x）を、書き出したデータから作る
+  const TOWER_UNITS = ['twTwist', 'twPod', 'twFlare', 'twTri', 'twBlade', 'halo', 'haloG', 'lattice', 'latticeG', 'helixG', 'crown', 'crownG', 'saucer', 'saucerG', 'ringTilt'];
+  function towerUnits() {
+    const D = window.COL_TOWER_DATA;
+    if (!D) return;
+    const bytes = function (s) { const bin = atob(s), u = new Uint8Array(bin.length); for (let k = 0; k < bin.length; k++) u[k] = bin.charCodeAt(k); return u.buffer; };
+    TOWER_UNITS.forEach(function (name) {
+      const d = D[name];
+      if (!d) return;
+      const qp = new Int16Array(bytes(d.p)), qn = new Int8Array(bytes(d.n)), qu = new Uint16Array(bytes(d.u)), n = qu.length;
+      const P = new Float32Array(n * 3), N = new Float32Array(n * 3), UV = new Float32Array(n * 2);
+      for (let k = 0; k < n; k++) {
+        for (let a = 0; a < 3; a++) { P[k * 3 + a] = d.b[a] + (qp[k * 3 + a] + 32767) * d.sc[a]; N[k * 3 + a] = qn[k * 3 + a] / 127; }
+        UV[k * 2] = qu[k] / 65535 * d.um;
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(P, 3));
+      g.setAttribute('normal', new THREE.BufferAttribute(N, 3));
+      g.setAttribute('uv', new THREE.BufferAttribute(UV, 2));
+      g.setIndex(new THREE.BufferAttribute(d.i32 ? new Uint32Array(bytes(d.i)) : new Uint16Array(bytes(d.i)), 1));
+      UNIT[name] = g;
+    });
+  }
   const CORALS = { coralBrain: coralBrain, coralBranch: coralBranch, coralTable: coralTable, coralTube: coralTube, coralFan: coralFan, anemone: anemoneGeo, rock: rockGeo,
                    coralSoft: coralSoft, coralLeaf: coralLeaf, clam: clamGeo, seaweed: seaweedGeo };
   const TREE_KINDS = ['broad', 'broadLo', 'broad2', 'broad2Lo', 'palm', 'palmLo', 'conifer', 'coniferLo', 'shrub', 'shrubLo', 'hedge'];
@@ -1250,6 +1290,8 @@
     // すり鉢（スタジアム）: 外壁 → 上の縁 → 客席の斜面 → グラウンド
     const prof = [[0.001, 0.15], [0.30, 0.15], [0.46, 1], [0.5, 1], [0.5, 0]].map(function (q) { return new THREE.Vector2(q[0], q[1]); });
     UNIT.bowl = new THREE.LatheGeometry(prof, 48);
+    // 光るリングの塔の部品（tools/towers/build.py を Blender で動かして作った形。js/towers_data.js）
+    towerUnits();
     const flat = GL.material(cityVS, cityFS, null, {});
     const round = GL.material(cityVS, cityFS, null, { defines: { ROUND: 1 } });
     const tree = GL.material(treeVS, treeFS, { leafMap: { value: null } }, { vertexColors: true, side: THREE.DoubleSide });
@@ -1262,6 +1304,7 @@
     const carMat = GL.material(cityVS, cityFS, null, { defines: { CAR: 1 } });
     for (const k in CAR_SPECS) { UNIT[k] = carGeo(CAR_SPECS[k]); UNIT[k + 'Lo'] = carGeoLo(CAR_SPECS[k]); MAT[k] = MAT[k + 'Lo'] = carMat; }
     MAT.bowl = GL.material(cityVS, cityFS, null, { defines: { ROUND: 1 }, side: THREE.DoubleSide });
+    TOWER_UNITS.forEach(function (k) { if (UNIT[k]) MAT[k] = round; });
   }
 
   // ================= 部品を集めてまとめて描く =================
@@ -1388,14 +1431,18 @@
   const SHED = [[0.72, 0.72, 0.70], [0.55, 0.62, 0.70], [0.70, 0.62, 0.52], [0.60, 0.66, 0.60]];
   const CONT = [[0.75, 0.22, 0.16], [0.16, 0.36, 0.62], [0.20, 0.50, 0.32], [0.85, 0.62, 0.14], [0.55, 0.56, 0.58], [0.80, 0.80, 0.78]];
   const CARC = [[0.80, 0.13, 0.10], [0.93, 0.94, 0.95], [0.08, 0.09, 0.11], [0.14, 0.32, 0.72], [0.70, 0.72, 0.75], [0.90, 0.62, 0.10], [0.10, 0.55, 0.60], [0.86, 0.88, 0.92]];
-  const BIGARCH = { office: 1, resi: 1, mid: 1, sf: 1, sf2: 1, hotel: 1 };
+  const METAL = [[0.82, 0.85, 0.90], [0.46, 0.49, 0.54], [0.78, 0.66, 0.46], [0.30, 0.32, 0.36]];     // 骨組みの金属（銀・鉄・シャンパンゴールド・黒い鉄）
+  // 光るリングの塔の種類（'sf' は丸い塔。ほかは Blender で作った形）
+  const SFX = { sf: 1, sfTwist: 1, sfPod: 1, sfFlare: 1, sfTri: 1, sfBlade: 1, sfLattice: 1 };
+  const SF_KINDS = ['sf', 'sfTwist', 'sfPod', 'sfFlare', 'sfTri', 'sfBlade', 'sfLattice'];
+  const BIGARCH = { office: 1, resi: 1, mid: 1, sf: 1, sf2: 1, hotel: 1, sfTwist: 1, sfPod: 1, sfFlare: 1, sfTri: 1, sfBlade: 1, sfLattice: 1 };
   const pick = function (list, r) { return list[Math.min(list.length - 1, Math.floor(r * list.length))]; };
 
   // 建物1棟の形を、積み重ねる塊のリストにする。y は建物の基準面からの高さ
   function massing(b) {
     const r = COL.rng(Math.floor(b.seed * 1e6)), M = [], w = b.w, d = b.d, H = b.h;
-    const add = function (kind, sw, sd, y, h, style, col, solid, ox, oz, glow, gi) {
-      M.push({ kind: kind, w: sw, d: sd, y: y, h: h, style: style, col: col, solid: solid !== false, ox: ox || 0, oz: oz || 0, glow: glow || 0, gi: gi || 0 });
+    const add = function (kind, sw, sd, y, h, style, col, solid, ox, oz, glow, gi, yaw) {
+      M.push({ kind: kind, w: sw, d: sd, y: y, h: h, style: style, col: col, solid: solid !== false, ox: ox || 0, oz: oz || 0, glow: glow || 0, gi: gi || 0, yaw: yaw || 0 });
     };
     const stone = pick(STONE, r()), gi = Math.floor(r() * 3);
     if (b.arche === 'office') {
@@ -1419,11 +1466,16 @@
       const s1 = r() < 0.5 ? 0 : 1, c1 = r() < 0.5 ? pick(FRAME, r()) : pick(RESI, r());
       add('box', w * 0.96, d * 0.96, 5.2, H, s1, c1, true, 0, 0, s1 === 1 ? (w >= d ? 1 : 2) : 0);
     } else if (b.arche === 'sf') {
-      const c = pick(SFC, r()), dia = w * 0.72, v = r();
+      const c = pick(SFC, r()), dia = w * 0.72, v = r(), mt = pick(METAL, r());
       add('cyl', w, w, 0, 10, 4, stone);
       add('cyl', dia, dia, 10, H, 2, c, true, 0, 0, 0, gi);
-      const nr = H > 150 ? 3 : 2;
-      for (let k = 0; k < nr; k++) add('ring', dia + 9 + 4 * (k % 2), dia + 9 + 4 * (k % 2), 10 + H * (0.40 + 0.24 * k), dia + 9, 5, GLOW[gi], false, 0, 0, 1.3, gi);
+      // 太い輪（スポークで塔につながる金属の輪と、その光る線）。双子の塔は となりとぶつからないよう小さめ
+      const nr = H > 150 ? 3 : 2, D = w < 45 ? dia + 8 : dia / 0.55;
+      for (let k = 0; k < nr; k++) {
+        const y = 10 + H * (0.40 + 0.24 * k), Dk = D * (1 - 0.08 * k);
+        add('halo', Dk, Dk, y, Dk, 11, mt, false, 0, 0, 0, gi);
+        add('haloG', Dk, Dk, y, Dk, 10, GLOW[gi], false, 0, 0, 1.3, gi);
+      }
       if (v < 0.5) {
         add('cone', dia, dia, 10 + H, H * 0.20, 2, c, false, 0, 0, 0, gi);
       } else {
@@ -1433,7 +1485,63 @@
       // 張り出した発着パッド
       const a = Math.floor(r() * 4) * Math.PI / 2, off = dia / 2 + 8, py = 10 + H * 0.56;
       add('cyl', 20, 20, py, 0.9, 3, [0.30, 0.32, 0.35], false, Math.cos(a) * off, Math.sin(a) * off);
-      add('ring', 15, 15, py + 0.95, 15, 5, GLOW[gi], false, Math.cos(a) * off, Math.sin(a) * off, 1.2, gi);
+      add('ring', 15, 15, py + 0.95, 15, 10, GLOW[gi], false, Math.cos(a) * off, Math.sin(a) * off, 1.2, gi);
+    } else if (SFX[b.arche]) {
+      // ---- Blender で作った形の塔（ねじれ・ふくらみ・砂時計・三つ葉・刃・外骨格） ----
+      const c = pick(SFC, r()), mt = pick(METAL, r()), G = GLOW[gi], small = w < 46;
+      const dia = w * (b.arche === 'sfBlade' ? 0.86 : 0.76), top = 10 + H;
+      add('cyl', w, w, 0, 10, 4, stone);
+      add('ring', w + 1.2, w + 1.2, 9.6, w + 1.2, 10, G, false, 0, 0, 1.0, gi);           // 足元の台の縁の光
+      const crown = function (y, dd, hh) {
+        add('crown', dd, dd, y, hh, 11, mt, false, 0, 0, 0, gi);
+        add('crownG', dd, dd, y, hh, 10, G, false, 0, 0, 1.3, gi);
+        add('cone', 1.6, 1.6, y + hh * 0.9, hh * 0.9, 5, G, false, 0, 0, 1.2, gi);
+      };
+      if (b.arche === 'sfTwist') {
+        add('twTwist', dia, dia, 10, H, 2, c, true, 0, 0, 0, gi, r() * TAU);
+        for (let k = 0; k < 2; k++) add('ringTilt', dia * 1.32, dia * 1.32, 10 + H * (0.78 + 0.07 * k), dia * 1.32, 10, G, false, 0, 0, 1.3, gi, k * Math.PI / 2 + 0.4);
+        crown(top - 0.5, dia * 0.80, H * 0.14);
+      } else if (b.arche === 'sfPod') {
+        add('twPod', dia, dia, 10, H, 2, c, true, 0, 0, 0, gi);
+        for (let k = 1; k < 6; k++) { const dk = dia * 0.80 * (1 - 0.10 * k / 6) + 0.6; add('ring', dk, dk, 10 + H * k / 6, dk * 2.2, 10, G, false, 0, 0, 1.4, gi); }
+        const sd = dia * (small ? 1.15 : 1.45);
+        add('saucer', sd, sd, top - 1, sd * 0.24, 2, c, false, 0, 0, 0, gi);
+        add('saucerG', sd, sd, top - 1, sd * 0.24, 10, G, false, 0, 0, 1.3, gi);
+        add('cyl', 1.4, 1.4, top - 1 + sd * 0.24, H * 0.20, 11, mt, false);
+        add('cone', 2.6, 2.6, top - 1 + sd * 0.24 + H * 0.20, H * 0.10, 5, G, false, 0, 0, 1.2, gi);
+      } else if (b.arche === 'sfFlare') {
+        add('twFlare', dia, dia, 10, H, 2, c, true, 0, 0, 0, gi);
+        add('helixG', dia * 1.04, dia * 1.04, 10, H, 10, G, false, 0, 0, 1.3, gi, r() * TAU);
+        if (!small) {
+          const Dw = dia * 0.66 / 0.55;
+          add('halo', Dw, Dw, 10 + H * 0.58, Dw, 11, mt, false, 0, 0, 0, gi);
+          add('haloG', Dw, Dw, 10 + H * 0.58, Dw, 10, G, false, 0, 0, 1.3, gi);
+        }
+        crown(top, dia * 0.96, H * 0.12);
+      } else if (b.arche === 'sfTri') {
+        const yaw = r() * TAU;
+        add('twTri', dia, dia, 10, H, 2, c, true, 0, 0, 0, gi, yaw);
+        for (let k = 0; k < 3; k++) add('ringTilt', dia * 1.18, dia * 1.18, 10 + H * (0.30 + 0.25 * k), dia * 1.18, 10, G, false, 0, 0, 1.3, gi, yaw + k * TAU / 3);
+        add('cyl', 1.2, 1.2, top - 2, H * 0.22, 11, mt, false);
+        add('cone', 2.2, 2.2, top - 2 + H * 0.22, H * 0.08, 5, G, false, 0, 0, 1.2, gi);
+      } else if (b.arche === 'sfBlade') {
+        const yaw = r() * TAU;
+        add('twBlade', dia, dia, 10, H, 2, c, true, 0, 0, 0, gi, yaw);
+        add('ringTilt', dia * 0.9, dia * 0.9, 10 + H * 0.92, dia * 0.9, 10, G, false, 0, 0, 1.3, gi, yaw);
+        add('cyl', 1.0, 1.0, top - 6, H * 0.28, 11, mt, false);
+        add('cone', 2.0, 2.0, top - 6 + H * 0.28, H * 0.06, 5, G, false, 0, 0, 1.2, gi);
+      } else {
+        // sfLattice: 細いガラスの芯と、それを包むダイアグリッドの籠
+        add('cyl', dia * 0.64, dia * 0.64, 10, H, 2, c, true, 0, 0, 0, gi);
+        add('lattice', dia, dia, 10, H, 11, mt, false, 0, 0, 0, gi, r() * TAU);
+        add('latticeG', dia, dia, 10, H, 10, G, false, 0, 0, 1.2, gi);
+        if (!small) {
+          const Dh = dia * 0.64 / 0.55;
+          add('halo', Dh * 1.35, Dh * 1.35, 10 + H * 0.70, Dh * 1.35, 11, mt, false, 0, 0, 0, gi);
+          add('haloG', Dh * 1.35, Dh * 1.35, 10 + H * 0.70, Dh * 1.35, 10, G, false, 0, 0, 1.3, gi);
+        }
+        crown(top, dia * 0.64, H * 0.16);
+      }
     } else if (b.arche === 'houseA') {          // 戸建てA: 切妻屋根
       add('box', w, d, 0, 5.6, 6, pick(HOUSE, r()));
       add('gable', w + 0.9, d + 0.9, 5.6, 2.4 + r(), 3, pick(ROOF, r()), false);
@@ -1570,12 +1678,16 @@
       const lots = function (nx, nz, fn) {
         for (let a = 0; a < nx; a++) for (let b2 = 0; b2 < nz; b2++) fn(cu + ((a + 0.5) / nx - 0.5) * 98, cz + ((b2 + 0.5) / nz - 0.5) * 98, a, b2);
       };
+      // 光るリングの塔の種類は、街区ごとの別の乱数で選ぶ（今までの街の並びを変えないため）
+      const rs = COL.rng((Math.imul(bu, 2654435761) ^ Math.imul(bz, 40503) ^ Math.imul(i + 7, 97)) >>> 0);
+      rs(); rs();
+      const sfKind = function () { return SF_KINDS[Math.floor(rs() * SF_KINDS.length)]; };
       if (type === 'tower') {
         const w = 50 + r() * 10;
-        mk(r() < 0.5 ? 'sf' : 'office', cu, cz, w, w, maxH * (0.70 + 0.45 * r()) + 30);
+        mk(r() < 0.5 ? sfKind() : 'office', cu, cz, w, w, maxH * (0.70 + 0.45 * r()) + 30);
       } else if (type === 'quad') {
         for (let q = 0; q < 4; q++) {
-          const v = r(), arche = v < 0.35 ? 'office' : v < 0.60 ? 'resi' : v < 0.76 ? 'sf2' : 'mid';
+          const v = r(), arche = v < 0.35 ? 'office' : v < 0.60 ? 'resi' : v < 0.76 ? (rs() < 0.55 ? SF_KINDS[1 + Math.floor(rs() * 5)] : 'sf2') : 'mid';
           const h = arche === 'mid' ? 16 + r() * 26 : 28 + maxH * (0.20 + 0.60 * r() * r());
           mk(arche, cu + (q & 1 ? 27 : -27), cz + (q & 2 ? 27 : -27), 36 + r() * 8, 36 + r() * 8, h);
         }
@@ -1674,7 +1786,7 @@
       const sy = m.kind === 'ring' ? m.w : m.kind === 'dome' ? m.h : m.h;
       bag.add(m.kind, i, b.u + m.ox, b.z + m.oz, b.base + m.y, m.w, m.kind === 'dome' ? m.h : sy, m.d, m.col, m.style, Math.floor(b.seed * 50), m.glow, m.gi, m.yaw || 0);
       if (m.solid) {
-        const k = m.kind === 'cyl' ? 0.42 : m.kind === 'taper' ? 0.40 : 0.5;
+        const k = m.kind === 'cyl' ? 0.42 : m.kind === 'taper' ? 0.40 : m.kind.slice(0, 2) === 'tw' ? (m.kind === 'twBlade' ? 0.30 : 0.38) : 0.5;
         addSolid(i, b.u + m.ox - m.w * k, b.u + m.ox + m.w * k, b.z + m.oz - m.d * k, b.z + m.oz + m.d * k, b.base + m.y, b.base + m.y + m.h);
       }
     });
@@ -2073,7 +2185,7 @@
       let top = null;
       b.M.forEach(function (m) { if (m.solid) top = m; });
       const y = b.base + top.y + top.h, k = top.kind === 'cyl' ? 0.30 : top.kind === 'taper' ? 0.22 : 0.42;
-      if (b.arche !== 'sf') {
+      if (!SFX[b.arche]) {
         const n = 2 + Math.floor(r() * 4);
         for (let q = 0; q < n; q++) {
           const s = 2 + r() * 4;
