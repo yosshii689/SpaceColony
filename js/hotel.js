@@ -246,7 +246,7 @@
     const NR = 20, RR = 1.68;
     for (let k = 0; k < NR; k++) {
       const a = (k + 0.5) / NR * Math.PI * 2, c = Math.cos(a), sn = Math.sin(a), L = 2 * Math.PI * RR / NR + 0.06, T = 0.24;
-      bag.addM('box', [-sn * L, 0, c * L, 0, 0, 0, 0.45, 0, c * T, 0, sn * T, 0, jx + c * RR, 0.25, jz + sn * RR, 1], [0.93, 0.93, 0.92], 7, (seed++) % 97, 0, 0);
+      bag.addM('box', [-sn * L, 0, c * L, 0, 0, 0.45, 0, 0, -c * T, 0, -sn * T, 0, jx + c * RR, 0.25, jz + sn * RR, 1], [0.93, 0.93, 0.92], 7, (seed++) % 97, 0, 0);
     }
     S(jx - 1.8, jx + 1.8, 0.25, 0.70, jz - 1.8, jz + 1.8);
     glass.addM('cyl', [3.2, 0, 0, 0, 0, 0.01, 0, 0, 0, 0, 3.2, 0, jx, 0.58, jz, 1], [0.6, 0.7, 0.75], 1, 0, 0, 0);
