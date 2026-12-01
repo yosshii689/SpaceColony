@@ -1,13 +1,13 @@
 @echo off
+chcp 65001 >nul
 rem ゲームを開く（Windows。ダブルクリック）: このパソコンの中だけのサーバーを動かして、ブラウザで http://localhost:8765 を開く
 rem  テレビでインターネットを見るときは、この開き方が必要（index.html を直接開くと、テレビのブラウザが使えない）
 rem  ブラウザは Brave があれば Brave（広告が出ない）。無ければふつうのブラウザ。Python 3 が要る
 rem  止め方: ゲームのタブを閉じると、しばらくして自動で止まる（「SpaceColony server」の窓を閉じてもよい）
-chcp 65001 >nul
 cd /d "%~dp0"
 set URL=http://localhost:8765/index.html
 set PY=
-where py >nul 2>nul && set PY=py -3
+py -3 -c "import sys" >nul 2>nul && set PY=py -3
 if not defined PY (python -c "import sys" >nul 2>nul && set PY=python)
 if not defined PY (
   echo Python 3 が見つかりません。https://www.python.org/downloads/ から入れて（「Add python.exe to PATH」に印を付けて）、もう一度開いてください
