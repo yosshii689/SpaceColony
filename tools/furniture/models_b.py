@@ -198,16 +198,143 @@ def vanity(m):
     m.solid(-W / 2, W / 2, 0, H + 0.04, -D / 2, D / 2)
 
 
+def _loft(m, slot, rings, bottom=True, top=True, sharp=50):
+    """輪の列をつないだ形（輪はどれも同じ数の点。下から順に）。bottom / top: 下・上の端をふさぐ"""
+    import bmesh
+    bm = bmesh.new()
+    R = [[bm.verts.new(p) for p in rg] for rg in rings]
+    n = len(rings[0])
+    for i in range(len(R) - 1):
+        A, B = R[i], R[i + 1]
+        for k in range(n):
+            k1 = (k + 1) % n
+            bm.faces.new([A[k], A[k1], B[k1], B[k]])
+    for (rg, on) in ((R[0], bottom), (R[-1], top)):
+        if not on:
+            continue
+        c = bm.verts.new((sum(v.co.x for v in rg) / n, sum(v.co.y for v in rg) / n, sum(v.co.z for v in rg) / n))
+        for k in range(n):
+            bm.faces.new([rg[k], rg[(k + 1) % n], c])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    me = lib._mesh_from_bm(bm, True)
+    lib.auto_smooth(me, sharp)
+    return m.obj(me, slot)
+
+
+def _bowl_outline(a, zf, zb, n=64, pf=2.6, pb=7.0, taper=0.14):
+    """上から見た便器の輪郭: 前（+z）は卵のように丸く、後ろ（壁の側）は角の丸い平ら。a: 半分の幅, zf: 前の端, zb: 後ろの端"""
+    zc, b = (zf + zb) / 2, (zf - zb) / 2
+    out = []
+    for k in range(n):
+        th = TAU * k / n
+        c, s = math.cos(th), math.sin(th)
+        p = pf if s > 0 else pb
+        x = a * math.copysign(abs(c) ** (2 / p), c)
+        z = zc + b * math.copysign(abs(s) ** (2 / p), s)
+        f = max(0.0, (z - zc) / b)
+        out.append((x * (1 - taper * f * f), z))
+    return out
+
+
 def toilet(m):
-    ob = lathe(m, 'ceramic', (0, 0.0, 0), [(0, 0.12), (0.12, 0.12), (0.17, 0.2), (0.19, 0.3), (0.19, 0.38), (0.15, 0.4), (0, 0.4)], 36)
-    lib.transform(ob, TM(s=(1, 1, 1.45)))
-    lib.transform(ob, TM(t=(0, 0, 0.08)))
-    box(m, 'ceramic', (0, 0.42, -0.22), (0.4, 0.84, 0.14), 0.02, 3)
-    box(m, 'chrome', (0, 0.95, -0.148), (0.22, 0.14, 0.008), 0.004)
-    ob2 = lathe(m, 'ceramic', (0, 0.405, 0), [(0.13, 0), (0.19, 0), (0.195, 0.012), (0.13, 0.016)], 36)
-    lib.transform(ob2, TM(s=(1, 1, 1.45)))
-    lib.transform(ob2, TM(t=(0, 0, 0.08)))
-    m.solid(-0.2, 0.2, 0, 0.42, -0.3, 0.35)
+    """立派なトイレ（壁は z = -0.30、使う人は +z を向く）。幅 1.1m
+       - 壁かけの便器（卵の形・ふたを閉じた便座・クロムのちょうつがい）
+       - 壁の中にタンクを隠した黒い漆の台（金の線・金の洗浄ボタン・左に紙巻き器・右に温水洗浄のリモコン・足もとの水色の灯り）
+       - 白い大理石の棚（下に水色の灯り）: 左に胡蝶蘭、右にタオルと香りの瓶、真ん中にホログラムの投影器（anchor 'holo'。クラゲは js/holojelly.js）
+       - 棚の上の黒いガラスの板（金の枠。うしろから暖かい光がもれる）と、その両わきの壁の灯り
+       - いちばん後ろに黒い裏板（後ろが すりガラスの所でも、光の板の裏が透けて見えないように）"""
+    W, ZW, ZP = 1.10, -0.295, -0.095           # 幅・壁の面・台の前の面
+    HP, HS = 1.05, 1.08                        # 台の高さ・棚の上の面
+    # ---- 台（タンクを隠す）と、金の線・洗浄ボタン ----
+    box(m, 'black', (0, HP / 2, (ZW + ZP) / 2), (W, HP, ZP - ZW), 0.006, 3)
+    for y in (0.10, HP - 0.035):
+        box(m, 'metal', (0, y, ZP + 0.0015), (W - 0.03, 0.01, 0.004), 0.0015)
+    box(m, 'led', (0, 0.012, ZP + 0.002), (W - 0.04, 0.01, 0.005), 0.002)                 # 足もとの水色の灯り
+    box(m, 'metal', (0, 0.88, ZP + 0.004), (0.25, 0.16, 0.008), 0.003, 3)                  # 洗浄ボタンの板
+    for sx in (-1, 1):
+        box(m, 'metal', (sx * 0.058, 0.88, ZP + 0.0095), (0.104, 0.13, 0.006), 0.003, 3)
+    # ---- 便器（壁かけ）: 下から上へ輪をつなぐ。後ろの端は台の中へ少し入れる（面が重ならないように） ----
+    zb = ZP - 0.012
+    rings = []
+    for (y, s) in [(0.158, 0.80), (0.162, 0.90), (0.170, 0.955), (0.182, 0.985), (0.198, 1.0), (0.23, 1.0), (0.27, 1.0), (0.31, 1.0),
+                   (0.35, 1.0), (0.38, 1.0), (0.392, 0.996), (0.399, 0.988), (0.402, 0.975)]:
+        t = min(1.0, max(0.0, (y - 0.16) / 0.24))
+        e = 1 - (1 - t) ** 2
+        ol = _bowl_outline(0.150 + 0.042 * e, 0.30 + 0.175 * e, zb)
+        rings.append([(x * s, y, (z - zb) * s + zb) for (x, z) in ol])
+    _loft(m, 'ceramic', rings)
+    # 便座とふた（閉じている）。後ろはちょうつがいの所まで
+    sol = _bowl_outline(0.194, 0.482, -0.045)
+    seat = [(0.401, 0.97), (0.405, 1.0), (0.418, 1.0), (0.422, 0.975)]
+    _loft(m, 'ceramic', [[(x * s, y, (z - 0.2185) * s + 0.2185) for (x, z) in sol] for (y, s) in seat])
+    lid = [(0.4245, 0.965), (0.428, 0.995), (0.444, 0.992), (0.452, 0.97), (0.457, 0.90), (0.461, 0.72), (0.463, 0.45)]
+    _loft(m, 'ceramic', [[(x * s, y, (z - 0.2185) * s + 0.2185) for (x, z) in sol] for (y, s) in lid])
+    for sx in (-1, 1):
+        cyl(m, 'chrome', (sx * 0.135, 0.423, -0.066), 0.017, 0.05, 20, 0.004, r=(0, 0, -math.pi / 2 if sx < 0 else math.pi / 2))
+    box(m, 'chrome', (0, 0.426, -0.066), (0.22, 0.012, 0.024), 0.004)
+    # ---- 左: 紙巻き器（金）と紙 ----
+    px, py = -0.40, 0.66
+    cyl(m, 'metal', (px - 0.07, py, ZP), 0.024, 0.012, 24, 0.003, r=(math.pi / 2, 0, 0))
+    tube(m, 'metal', [(px - 0.07, py, ZP + 0.01), (px - 0.07, py, ZP + 0.07), (px + 0.075, py, ZP + 0.07)], 0.007, 10)
+    cyl(m, 'linen', (px - 0.055, py, ZP + 0.07), 0.056, 0.11, 32, 0.006, r=(0, 0, -math.pi / 2))
+    box(m, 'metal', (px, py + 0.075, ZP + 0.045), (0.17, 0.006, 0.09), 0.002)              # 紙の上のふた
+    # ---- 右: 温水洗浄のリモコン（白い板・クロムのボタン・小さな画面と水色の灯り） ----
+    rx, ry_ = 0.40, 0.82
+    box(m, 'ceramic', (rx, ry_, ZP + 0.008), (0.078, 0.2, 0.016), 0.006, 3)
+    box(m, 'screen', (rx, ry_ + 0.07, ZP + 0.0165), (0.052, 0.024, 0.002), 0.001)
+    for k in range(4):
+        cyl(m, 'chrome', (rx, ry_ + 0.03 - k * 0.032, ZP + 0.015), 0.0095, 0.006, 16, 0.002, r=(math.pi / 2, 0, 0))
+    cyl(m, 'led', (rx + 0.026, ry_ + 0.07, ZP + 0.016), 0.0035, 0.003, 10, 0, r=(math.pi / 2, 0, 0))
+    # ---- 棚（白い大理石。下の前の縁に水色の灯り） ----
+    zs0, zs1 = ZW + 0.005, ZP + 0.045
+    box(m, 'marble', (0, (HP + HS) / 2, (zs0 + zs1) / 2), (W + 0.06, HS - HP, zs1 - zs0), 0.004, 2)
+    box(m, 'led', (0, HP - 0.003, zs1 - 0.012), (W + 0.02, 0.005, 0.008), 0.002)
+    # ---- 棚の上の黒いガラスの板・金の枠・うしろからもれる暖かい光 ----
+    HB = 2.06
+    box(m, 'black', (0, (HS + HB) / 2, ZW + 0.012), (W, HB - HS, 0.016), 0.002)
+    box(m, 'metal', (0, HB, ZW + 0.016), (W + 0.04, 0.02, 0.026), 0.003)
+    for sx in (-1, 1):
+        box(m, 'metal', (sx * (W / 2 + 0.01), (HS + HB) / 2 + 0.005, ZW + 0.016), (0.02, HB - HS + 0.01, 0.026), 0.003)
+    box(m, 'black', (0, (HB + 0.045) / 2, ZW + 0.001), (W + 0.075, HB + 0.045, 0.003), 0)          # 裏板
+    box(m, 'bulb', (0, (HS + HB) / 2 + 0.01, ZW + 0.0045), (W + 0.075, HB - HS + 0.05, 0.003), 0)
+    for sx in (-1, 1):                                                                             # 壁の灯り（金の台・腕・布の笠）
+        x, y, z = sx * 0.78, 1.62, ZW + 0.0005
+        box(m, 'metal', (x, y, z + 0.01), (0.1, 0.22, 0.02), 0.004)
+        tube(m, 'metal', [(x, y - 0.03, z + 0.02), (x, y - 0.03, z + 0.1), (x, y + 0.04, z + 0.16)], 0.009, 8)
+        cyl(m, 'shade', (x, y, z + 0.16), 0.08, 0.16, 28, 0.003, rad2=0.06)
+        cyl(m, 'bulb', (x, y + 0.02, z + 0.16), 0.02, 0.06, 12, 0)
+    # ---- 棚の飾り: 左に胡蝶蘭（花は外の側へ弓なり）、右にタオルと香りの瓶 ----
+    ox, oz = -0.40, -0.16
+    lathe(m, 'ceramic', (ox, HS, oz), [(0, 0), (0.05, 0), (0.066, 0.1), (0.07, 0.115), (0.064, 0.115), (0, 0.105)], 28)
+    cyl(m, 'soil', (ox, HS + 0.1, oz), 0.062, 0.012, 20, 0)
+    for k in range(6):
+        a = k / 6 * TAU + 0.3
+        leaf(m, 'plant', (ox, HS + 0.11, oz), (math.sin(a), 0.12, math.cos(a) * 0.35), 0.15, 0.055, curl=0.2, droop=0.3, nl=5, nw=2)
+    for (dz, top) in ((0.02, 0.44), (-0.03, 0.36)):
+        st = [(ox, HS + 0.11, oz + dz), (ox - 0.01, HS + top * 0.7, oz + dz), (ox - 0.05, HS + top, oz + dz * 1.5), (ox - 0.12, HS + top + 0.03, oz + dz * 2), (ox - 0.18, HS + top, oz + dz * 2)]
+        tube(m, 'plant2', st, 0.003, 5, caps=False)
+        for p in st[2:] + [(ox - 0.21, HS + top - 0.03, oz + dz * 2)]:
+            for j in range(5):
+                a = j / 5 * TAU
+                leaf(m, 'flower', p, (math.sin(a) * 0.6 - 0.3, math.cos(a), 0.5), 0.034, 0.03, curl=-0.1, droop=0.0, nl=2, nw=2, var=1)
+    for k in range(2):                                                                        # たたんだタオル2枚
+        lib.soft(m, 'linen', (0.24, HS + 0.022 + k * 0.042, -0.16), (0.2, 0.04, 0.15), rnd=0.014, puff=0.004, step=0.1)
+    bx_, bz_ = 0.44, -0.18                                                                    # 香りの瓶と細い棒
+    lathe(m, 'glass', (bx_, HS, bz_), [(0, 0), (0.038, 0), (0.042, 0.01), (0.042, 0.1), (0.03, 0.125), (0.014, 0.135), (0.014, 0.15), (0, 0.15)], 24)
+    cyl(m, 'metal', (bx_, HS + 0.136, bz_), 0.017, 0.016, 16, 0.002)
+    for k in range(7):
+        a = k / 7 * TAU
+        tube(m, 'wood2', [(bx_, HS + 0.13, bz_), (bx_ + 0.07 * math.sin(a) * abs(math.sin(a)) + 0.02, HS + 0.42 - 0.04 * (k % 3), bz_ + 0.05 * math.cos(a) - 0.02)], 0.0022, 5, caps=False)
+    # ---- 真ん中: ホログラムの投影器（黒い円盤・水色の光の輪・クロムのレンズ） ----
+    hz = -0.17
+    lathe(m, 'black', (0, HS, hz), [(0, 0), (0.078, 0), (0.08, 0.006), (0.074, 0.022), (0.062, 0.024), (0, 0.024)], 40)
+    lib.ring(m, 'led', (0, HS + 0.0235, hz), 0.052, 0.0035, 48, 8)
+    cyl(m, 'chrome', (0, HS + 0.022, hz), 0.022, 0.007, 24, 0.002)
+    m.anchors['holo'] = [0, HS + 0.03, hz]
+    # 当たり判定: 台と便器
+    m.solid(-W / 2, W / 2, 0, HS, ZW, ZP)
+    m.solid(-0.2, 0.2, 0.15, 0.47, ZP, 0.485)
+    m.ao_dist = 0.25
 
 
 # ---------------- 飾り ----------------

@@ -306,6 +306,11 @@
     F('telescope', 10.5, 0, -5.4, 0.6);
     // 洗面台（芯の北）
     F('vanity', 0, 0, cz + 0.285, 0, { s: [1.8, 1, 1] });
+    // 浴室のトイレ（シャワーの西どなり。ジャグジーの方を向く）: すりガラスの仕切りの前に、くるみの飾り壁（上に真ちゅうの縁）を立てて背にする。
+    //  わきにゴムの木。棚の上にホログラムのクラゲ（js/holojelly.js）
+    BS(-8.0, -5.05, 0, 2.5, pz + 0.05, pz + 0.17, WALNUT, 9); B(-8.02, -5.05, 2.5, 2.53, pz + 0.04, pz + 0.18, BRASS);
+    const wc = F('toilet', -6.0, 0, pz + 0.47, 0);
+    F('plantFig', -7.3, 0, pz + 0.5, 0.6);
     // 寝室（北東）: ベッド（窓の方を向く）、そで机と灯り、足もとのスツール、たんす、テレビ、ひじ掛け椅子と灯り、壁の絵
     const bz = pz + 1.38;
     F('bed', 8.5, 0, bz, 0);
@@ -348,6 +353,7 @@
     const W2 = function (a) { return V.add(O, V.add(V.mul(E, a[0]), V.add(V.mul(UP, a[1]), [0, 0, a[2]]))); };
     COL.addTV(grp, 'hotel', tvA[3], tvA[4], [tvA[0] - 0.002, tvA[1], tvA[2]], -Math.PI / 2, W2(tvA));
     COL.addTV(grp, 'hotel2', tvB[3], tvB[4], [tvB[0], tvB[1], tvB[2] - 0.002], Math.PI, W2(tvB));
+    if (COL.HOLOJELLY && wc) COL.HOLOJELLY.add(grp, wc.anchor('holo'), 0, 0.55);
   }
 
   // ================= 玄関の案内板 =================

@@ -390,9 +390,11 @@
     F('chesterfield', 0, F2, 4.6, P); F('coffeeTable', 0, F2, 3.1, 0); F('globe', -3.4, F2, -8.6, 0.5);
     F('standLamp', 3.6, F2, -9.2, 0);
     // ---- 2階 浴室: 置き型の浴槽・2つの鉢の洗面台・トイレ・洗濯機2台・鉢植え ----
+    //  トイレは西の壁（書斎との壁。東の壁は窓）。黒い漆の壁・大理石の棚・棚の上にホログラムのクラゲ（js/holojelly.js）
     F('bathtub', 13.4, F2, -9.4, 0);
     F('vanity', 8.0, F2, -10.42, 0);
-    F('toilet', 15.35, F2, -3.2, -H2);
+    const wc = F('toilet', 5.6, F2, -1.5, H2);
+    F('plantFig', 5.66, F2, -2.75, 0.4); F('plantFig', 5.66, F2, -0.25, 2.1);
     F('washer', 15.38, F2, 1.6, -H2); F('washer', 15.38, F2, 2.25, -H2);
     F('plantPalm', 6.2, F2, 5.4, 0, { s: 0.9 });
     // ---- 3階 主寝室: ベッド・そで机・たんす・テレビ（仕切りの壁）・安楽椅子 ----
@@ -442,6 +444,8 @@
       const a = t.a, off = 0.002;
       COL.addTV(grp, t.id, a[3], a[4], [a[0] + Math.sin(t.ny) * off, a[1], a[2] + Math.cos(t.ny) * off], t.ny, V.add(O, V.add(V.mul(E, a[0]), V.add(V.mul(UP, a[1]), [0, 0, a[2]]))));
     });
+    // トイレの棚の上に浮かぶホログラムのクラゲ
+    if (COL.HOLOJELLY && wc) COL.HOLOJELLY.add(grp, wc.anchor('holo'), H2, 0.2);
     syncLamps();
   }
 

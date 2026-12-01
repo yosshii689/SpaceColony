@@ -535,6 +535,7 @@ PREVIEW_COL = {
     'water': (0.3, 0.6, 0.7, 0.05, 0), 'button': (0.5, 0.45, 0.4, 0.5, 0), 'glass': (0.6, 0.7, 0.72, 0.05, 0), 'book': (0.5, 0.2, 0.15, 0.6, 0),
     'bottle': (0.15, 0.3, 0.15, 0.1, 0), 'flower': (0.9, 0.3, 0.4, 0.6, 0), 'fire': (1.0, 0.5, 0.15, 0.5, 0), 'canvas': (0.6, 0.5, 0.4, 0.8, 0),
     'ball': (0.8, 0.1, 0.1, 0.15, 0), 'globe': (0.25, 0.45, 0.6, 0.4, 0), 'rope': (0.6, 0.5, 0.35, 0.9, 0),
+    'led': (0.35, 0.85, 1.0, 0.3, 0), 'mirror': (0.8, 0.83, 0.85, 0.05, 1),
 }
 
 
@@ -564,7 +565,7 @@ def preview(models, outdir, size=(420, 320), samples=12):
         bs.inputs['Base Color'].default_value = (r, g, b, 1)
         bs.inputs['Roughness'].default_value = rough
         bs.inputs['Metallic'].default_value = met
-        if k in ('shade', 'bulb', 'fire'):
+        if k in ('shade', 'bulb', 'fire', 'led'):
             bs.inputs['Emission Color'].default_value = (r, g, b, 1)
             bs.inputs['Emission Strength'].default_value = 1.5
         mats[k] = mt
