@@ -294,6 +294,8 @@
   //  - テレビの画面の上でのクリック・ドラッグ・ホイールと、キーボード（日本語の入力・Ctrl+V の貼り付け・Ctrl+C の写しも）を、そのままブラウザへ送る
   //    （どこを押したかは、マウスの位置からテレビの画面へ線を飛ばして決める）
   //  - Esc・「ゲームに戻る」・テレビの外のクリックで歩けるように戻る。ページはテレビに映ったまま、音は距離で小さくなる
+  //  - タブ: テレビに映すタブを、ブラウザの中でも前に出す（ページが全画面にできるのは、前に出ているタブだけ。showTab）。
+  //    タブを替えるキー（Ctrl+数字など）も、ブラウザへ送らずにここで替える。F11 はブラウザへ送らない（ゲームの窓の全画面になる）
   //  - テレビを消すと、ページの動画と音を止める（つけ直すと続きから）。ゲームのタブを閉じたときも止める
   //  - 広告: Brave のシールド（広告ブロック）がそのまま効く（起動したばかりのときは、効き始めるのを待ってから最初のページを開く: adblockWait）。
   //    Brave が無いパソコンでは Chrome などで動く（そのときは広告も出る）
@@ -498,6 +500,9 @@
     if (!W.tabs[id]) return;
     W.cur = id;
     ls('colTvTab', id);
+    // ブラウザの中でも、このタブを前に出す。ページが全画面にできるのは前に出ているタブだけなので、
+    // 映すタブだけを替えると、YouTube の全画面ボタンなどが効かなくなる（裏に回ったタブの動画は止まらない）
+    send('Target.activateTarget', { targetId: id });
     syncCast();
     updAddr(); renderTabs();
   }
@@ -773,6 +778,29 @@
     }
     return p;
   }
+  // タブを替えるキー → 'next' / 'prev' / 'last' / 番号（0〜7）。ほかは null
+  //  （ブラウザへ送ると、ブラウザの中だけでタブが替わって、テレビに映るタブとずれる。Alt+数字は Linux のブラウザでタブを替える）
+  const LINUX = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent);
+  function tabKey(ev) {
+    if (ev.ctrlKey && ev.altKey) return null;          // AltGr（キーボードによっては、これで記号を打つ）
+    const c = ev.ctrlKey || ev.metaKey;
+    if (c && ev.key === 'Tab') return ev.shiftKey ? 'prev' : 'next';
+    if (c && !ev.shiftKey && (ev.key === 'PageDown' || ev.key === 'PageUp')) return ev.key === 'PageDown' ? 'next' : 'prev';
+    const m = /^Digit([1-9])$/.exec(ev.code || '');
+    if (m && !ev.shiftKey && (c || (ev.altKey && LINUX))) return m[1] === '9' ? 'last' : +m[1] - 1;
+    return null;
+  }
+  function switchTab(k) {
+    const n = W.order.length;
+    let i = W.order.indexOf(W.cur);
+    if (!n) return;
+    if (k === 'next') i = (i + 1) % n;
+    else if (k === 'prev') i = (i - 1 + n) % n;
+    else if (k === 'last') i = n - 1;
+    else if (k < n) i = k;
+    else return;
+    showTab(W.order[i]);
+  }
   // Ctrl+C / Ctrl+X: テレビのページで選んでいる文字を、このパソコンのクリップボードへ写す
   const SEL = '(function(){var a=document.activeElement;if(a&&(a.tagName==="INPUT"||a.tagName==="TEXTAREA")&&a.selectionStart!=null)return a.value.substring(a.selectionStart,a.selectionEnd);return String(getSelection())})()';
   function makeKb() {
@@ -783,8 +811,12 @@
     const sid = function () { const t = curTab(); return t && t.sid; };
     kb.addEventListener('keydown', function (ev) {
       if (ev.key === 'Escape') return;                     // ゲームに戻る（app.js）
+      // F11 はゲームの窓の全画面（ブラウザのいつもの働き）。テレビのブラウザへ送ると、見えない窓ごと全画面になって、テレビの映像の形が崩れる
+      if (ev.key === 'F11') return;
       ev.stopPropagation();
       if (ev.isComposing || ev.keyCode === 229) return;    // 日本語の入力の途中
+      const tk = tabKey(ev);
+      if (tk !== null) { ev.preventDefault(); switchTab(tk); return; }
       const c = ev.ctrlKey || ev.metaKey;
       if (c && /^[vV]$/.test(ev.key)) return;              // 貼り付けは paste で
       if (c && /^[cCxX]$/.test(ev.key) && sid()) {
@@ -797,10 +829,11 @@
       if (sid()) send('Input.dispatchKeyEvent', keyEv('keyDown', ev), sid());
     });
     kb.addEventListener('keyup', function (ev) {
-      if (ev.key === 'Escape') return;
+      if (ev.key === 'Escape' || ev.key === 'F11') return;
       ev.stopPropagation();
       if (ev.isComposing || ev.keyCode === 229) return;
       ev.preventDefault();
+      if (tabKey(ev) !== null) return;                     // タブを替えるキー（押したときに、ここで替えた）
       if (sid()) send('Input.dispatchKeyEvent', keyEv('keyUp', ev), sid());
     });
     kb.addEventListener('compositionend', function (ev) { if (ev.data && sid()) send('Input.insertText', { text: ev.data }, sid()); kb.value = ''; });
