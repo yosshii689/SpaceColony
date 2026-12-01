@@ -1868,7 +1868,7 @@ ${lampGL}
     }
     const newRoom = function (id, name, x0, x1, z0, z1) {
       R = { id: id, name: name, deck: 2, x0: x0, x1: x1, z0: z0, z1: z1, cx: (x0 + x1) / 2, cz: (z0 + z1) / 2, mb: new MB(), fb: COL.FURN ? new COL.FURN.Bag(COL.FURN.PAL_SHIP, 'sty') : null, doors: [],
-            holos: [] };                                  // holos: トイレの棚の上のホログラムのクラゲ [投影器の位置, 向き]（roomMeshes で付ける）
+            holos: [] };                                  // holos: トイレの上のホログラムのクラゲ [トイレの前の床の点, 向き, 天井の高さ]（roomMeshes で付ける）
       SK.rooms.push(R);
       return R;
     };
@@ -1962,9 +1962,11 @@ ${lampGL}
       rm.box(L(2.2), y + 2.9, Z(4.7), 1.2, 0.6, 0.2, MARBLE, 24);
       const sh = put('shower', L(1.05), y, Z(0.15 + 0.475), F(0, 1));
       showerGlass(sh, F(0, 1));
-      const wc = put('toilet', L(0.60), y, Z(3.55), F(1, 0));
-      put('plantFig', L(0.66), y, Z(2.25), F(1, 0.3));                      // トイレのわき（シャワーの側）のゴムの木
-      if (wc) R.holos.push([wc.anchor('holo'), F(1, 0)]);
+      // トイレ（袖壁つき・幅 1.84m）: 浴室の奥の壁（となりの部屋との壁）を背に、入口の方を向く（シャワーと洗面台の間）。両わきにゴムの木。
+      //  天井の丸い灯り（LS ごとの格子の点）から離れているので、真ん中の天井の下にクラゲの光の輪を置ける
+      const wc = put('toilet', L(3.4), y, Z(0.45), F(0, 1));
+      put('plantFig', L(2.11), y, Z(0.5), F(0, 1) + 0.4); put('plantFig', L(4.65), y, Z(0.5), F(0, 1) + 2.2);
+      if (wc) R.holos.push([wc.anchor('holo'), F(0, 1), 3.2]);
       put('vanity', L(5.1), y, Z(2.45), F(-1, 0), { s: [0.9, 1, 1] });
       // 玄関: クローゼット・姿見・スーツケース・壁の灯り
       put('wardrobe', L(3.6), y, Z(W - 0.15 - 0.36), F(0, -1), { s: [1, 1.2, 1] });
@@ -2137,8 +2139,8 @@ ${lampGL}
       rm.box(35.85, y + 2.55, 190.68, 1.3, 0.5, 0.15, MARBLE, 24);
       rm.box(35.75, y + 2.86, 192.25, 3.5, 0.12, 3.3, CEIL, 13);
       const wc = put('toilet', 35.85, y, z1 - 0.19 - 0.3, P);              // 後ろの壁はくるみの腰板（z1 - 0.19）
-      put('plantFig', 34.65, y, z1 - 0.55, 0.8); put('plantFig', 37.02, y, z1 - 0.55, 2.4);
-      if (wc) R.holos.push([wc.anchor('holo'), P]);
+      put('plantFig', 34.6, y, z1 - 1.7, 0.8); put('plantFig', 37.0, y, z1 - 1.7, 2.4);   // 袖壁の前の両すみ
+      if (wc) R.holos.push([wc.anchor('holo'), P, 2.8]);
       R = null;
     }
 
@@ -2159,8 +2161,8 @@ ${lampGL}
       if (r.fb && r.fb.count()) g.add(new THREE.Mesh(r.fb.build(), mats.main));
       g.visible = false;
       root.add(g); r.grp = g; r.mb = null; r.fb = null;
-      // トイレの棚の上のホログラムのクラゲ（部屋といっしょに見せる・隠す）
-      if (COL.HOLOJELLY) r.holos.forEach(function (h, i) { COL.HOLOJELLY.add(g, h[0], h[1], (SK.rooms.indexOf(r) * 0.37 + i * 0.5) % 1); });
+      // トイレの上、天井のすぐ下のホログラムのクラゲ（部屋といっしょに見せる・隠す）
+      if (COL.HOLOJELLY) r.holos.forEach(function (h, i) { COL.HOLOJELLY.add(g, [h[0][0], h[0][1] + h[2] - 0.005, h[0][2]], h[1], (SK.rooms.indexOf(r) * 0.37 + i * 0.5) % 1); });
     });
     // 引き戸（くるみの板・金の線と取っ手）。個室: 壁の中へ -z に引き込む。船長室: 両開き（x の向き）
     const leaf = function (w, h, axis) {

@@ -1,17 +1,18 @@
-// ホログラムのクラゲ: トイレの棚の投影器（家具 'toilet' の anchor 'holo'）の上に、半透明に光るクラゲが3匹ふわふわ浮かぶ
-//  - 大きな1匹（水色）が真ん中でゆっくり上下しながら、かさを脈打たせ、触手と口腕をなびかせる。小さな2匹（桃色・紫）がまわりをゆっくり回る
-//  - かさの縁ほど明るく、細かな走査線と、下から上へ流れる光の帯、かすかなちらつき（ホログラムらしさ）
-//  - 投影器から上へ広がる淡い光の筋、レンズの光、立ちのぼる光の粒
+// ホログラムのクラゲ: トイレの真ん中の上、天井のすぐ下に、半透明に光るクラゲが3匹ふわふわ浮かぶ（家具 'toilet' の anchor 'holo' の真上）
+//  - 大きな1匹（水色。かさの差し渡し 約 64cm）が、天井の下をゆっくりさまよいながら上下し、かさを脈打たせ、触手と口腕をなびかせる。
+//    小さな2匹（桃色・紫）が、そのまわりをゆっくり回る
+//  - かさの縁ほど明るく、細かな走査線と、流れる光の帯、かすかなちらつき（ホログラムらしさ）
+//  - 天井に光の輪（映し出す所）と、そこから下へ広がる淡い光の筋、ゆっくり降りてくる光の粒
 //  - 動きは全部シェーダーの中（毎フレーム変えるのは時刻だけ）。形は全部のトイレで1つを使い回す
-//  使い方: COL.HOLOJELLY.add(parent, [x, y, z], ry, seed)
-//    parent: 置く先（家・ホテルの Group、船の部屋の Group）、[x, y, z]: 投影器のレンズの位置（parent の座標）、
-//    ry: トイレの向き（家具と同じ。0 で +z が手前）、seed: 0〜1（トイレごとの動きのずれ）
+//  使い方: COL.HOLOJELLY.add(parent, [x, y, z], ry, seed, size)
+//    parent: 置く先（家・ホテルの Group、船の部屋の Group）、[x, y, z]: クラゲの上の天井の点（parent の座標）、
+//    ry: トイレの向き（家具と同じ。0 で +z が手前）、seed: 0〜1（トイレごとの動きのずれ）、size: 大きさの倍率（天井の高い所で大きく。既定 1）
 (function () {
   'use strict';
   const COL = window.COL, TAU = Math.PI * 2;
 
   // ---- 形（クラゲはかさの半径 1 の大きさで作り、シェーダーで縮めて置く） ----
-  //  aP: x 部品（0 かさ, 1 かさの筋, 2 口腕, 3 触手, 4 光の筋, 5 光の粒, 6 レンズの光）, y 部品の中の位置（0〜1）, z 角度など, w クラゲの番号（0〜2。ほかは 0）
+  //  aP: x 部品（0 かさ, 1 かさの筋, 2 口腕, 3 触手, 4 光の筋, 5 光の粒, 6 天井の光の輪）, y 部品の中の位置（0〜1）, z 角度など, w クラゲの番号（0〜2。ほかは 0）
   //  aQ: x 乱数（揺れのずれ）, y 帯の幅の向きの位置（-1〜1。ふちをぼかす）
   let geo = null;
   function bell(v, a) {                                 // かさの面の点と、外向きの法線（v: 0 てっぺん 〜 1 ふち）
@@ -104,26 +105,26 @@
         }
       }
     }
-    // 光の筋（投影器から上へ広がる、少し手前に傾いた筒。ここからは m 単位、投影器のレンズが原点）
+    // 光の筋（天井の光の輪から下へ広がる筒。ここからは m 単位、天井の点が原点）
     {
-      const NS = 32, NR = 8, rows = [];
+      const NS = 40, NR = 10, rows = [];
       for (let i = 0; i <= NR; i++) {
-        const t = i / NR, y = 0.005 + 0.95 * t, r = 0.045 + 0.17 * t, zc = 0.12 * t, row = [];
-        for (let j = 0; j < NS; j++) { const a = j / NS * TAU; row.push(vert([Math.cos(a) * r, y, zc + Math.sin(a) * r], [Math.cos(a), 0, Math.sin(a)], [4, t, a, 0], [0, 0])); }
+        const t = i / NR, y = -0.006 - 1.25 * t, r = 0.17 + 0.45 * t, row = [];
+        for (let j = 0; j < NS; j++) { const a = j / NS * TAU; row.push(vert([Math.cos(a) * r, y, Math.sin(a) * r], [Math.cos(a), 0, Math.sin(a)], [4, t, a, 0], [0, 0])); }
         rows.push(row);
       }
       for (let i = 0; i < NR; i++) for (let j = 0; j < NS; j++) { const j1 = (j + 1) % NS; quad(rows[i][j], rows[i][j1], rows[i + 1][j1], rows[i + 1][j]); }
     }
-    // レンズの光（投影器の上の、ぼんやり光る円）
+    // 天井の光の輪（ここからクラゲを映し出している）
     {
-      const NS = 32, c = vert([0, 0.004, 0], [0, 1, 0], [6, 0, 0, 0], [0, 0]), row = [];
-      for (let j = 0; j < NS; j++) { const a = j / NS * TAU; row.push(vert([Math.cos(a) * 0.1, 0.004, Math.sin(a) * 0.1], [0, 1, 0], [6, 1, a, 0], [0, 0])); }
+      const NS = 48, c = vert([0, -0.004, 0], [0, -1, 0], [6, 0, 0, 0], [0, 0]), row = [];
+      for (let j = 0; j < NS; j++) { const a = j / NS * TAU; row.push(vert([Math.cos(a) * 0.24, -0.004, Math.sin(a) * 0.24], [0, -1, 0], [6, 1, a, 0], [0, 0])); }
       for (let j = 0; j < NS; j++) I.push(c, row[(j + 1) % NS], row[j]);
     }
-    // 光の粒（4つの角を同じ点に置き、シェーダーで画面に向けて広げる）
-    for (let s = 0; s < 28; s++) {
-      const x = (rnd() * 2 - 1) * 0.13, y0 = rnd(), z = 0.04 + rnd() * 0.12, r0 = rnd();
-      const v = [0, 1, 2, 3].map(function (c) { return vert([x, y0, z], [0, 1, 0], [5, r0, c, 0], [r0, 0]); });
+    // 光の粒（4つの角を同じ点に置き、シェーダーで画面に向けて広げる。光の筋の中を、天井からゆっくり降りてくる）
+    for (let s = 0; s < 36; s++) {
+      const a = rnd() * TAU, rr = Math.sqrt(rnd()), y0 = rnd(), r0 = rnd();
+      const v = [0, 1, 2, 3].map(function (c) { return vert([Math.cos(a) * rr, y0, Math.sin(a) * rr], [0, 1, 0], [5, r0, c, 0], [r0, 0]); });
       quad(v[0], v[1], v[2], v[3]);
     }
     const g = new THREE.BufferGeometry();
@@ -132,7 +133,7 @@
     g.setAttribute('aP', new THREE.Float32BufferAttribute(A, 4));
     g.setAttribute('aQ', new THREE.Float32BufferAttribute(Q, 2));
     g.setIndex(I);
-    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.55, 0.12), 0.8);      // 動いた後の大きさ（画面の外なら描かない）
+    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, -0.75, 0), 1.6);        // 動いた後の大きさ（大きさの倍率 1.25 まで。画面の外なら描かない）
     return g;
   }
 
@@ -142,7 +143,7 @@
     #include <logdepthbuf_pars_vertex>
     attribute vec4 aP;
     attribute vec2 aQ;
-    uniform float time, seed;
+    uniform float time, seed, size;
     varying float vPart, vT, vK, vLY;
     varying vec2 vQ;
     varying vec3 vNv, vPv;
@@ -155,8 +156,8 @@
       vec3 lp;
       vQ = vec2(aQ.y, 0.0);
       if (part < 3.5) {
-        // クラゲ: 大きさ, 高さ, 回る半径（横・奥）
-        vec4 J = k < 0.5 ? vec4(0.15, 0.56, 0.0, 0.0) : (k < 1.5 ? vec4(0.055, 0.40, 0.33, 0.10) : vec4(0.045, 0.80, 0.26, 0.08));
+        // クラゲのかさの半径 [m]
+        float RJ = k < 0.5 ? 0.32 : (k < 1.5 ? 0.13 : 0.10);
         float ph = time * (k < 0.5 ? 1.75 : (k < 1.5 ? 2.5 : 2.9)) + seed * 6.2831 + k * 2.0;
         float con = pow(0.5 + 0.5 * sin(ph), 1.6);                       // かさを縮める強さ（速く縮んで、ゆっくり戻る）
         if (part < 1.5) {
@@ -176,18 +177,25 @@
         mat3 R = rotY(time * 0.15 + k * 1.3 + seed * 3.0);
         R = rotX(0.10 * sin(time * 0.5 + k * 1.7 + seed * 3.0)) * rotZ(0.10 * sin(time * 0.43 + k * 2.3 + seed * 5.0)) * R;
         p = R * p; n = R * n;
-        float orb = time * (k < 1.5 ? 0.21 : -0.17) + seed * 6.2831 + k * 1.3;
-        vec3 c = vec3(J.z * cos(orb), J.y, 0.12 + J.w * sin(orb));
-        c.y += (k < 0.5 ? 0.04 : 0.03) * sin(time * 0.8 + seed * 4.0 + k * 1.9) + 0.22 * J.x * (con - 0.4);
-        lp = c + p * J.x;
+        // 置き場所（天井の点からの位置）: 大きな1匹は天井の下をゆっくりさまよい、小さな2匹はそのまわりを回る
+        vec3 c;
+        if (k < 0.5) c = vec3(0.22 * sin(time * 0.13 + seed * 6.0), -0.44 + 0.06 * sin(time * 0.6 + seed * 4.0), 0.12 * sin(time * 0.17 + seed * 3.0));
+        else {
+          float orb = time * (k < 1.5 ? 0.18 : -0.15) + seed * 6.2831 + k * 1.3;
+          vec2 rr = k < 1.5 ? vec2(0.55, 0.35) : vec2(0.45, 0.30);
+          c = vec3(rr.x * cos(orb), (k < 1.5 ? -0.95 : -0.70) + 0.04 * sin(time * 0.8 + seed * 4.0 + k * 1.9), rr.y * sin(orb));
+        }
+        c.y += 0.25 * RJ * (con - 0.4);                                  // かさを縮めると少し上へ進む
+        lp = c + p * RJ;
       } else if (part < 4.5 || part > 5.5) {
-        lp = p;                                                          // 光の筋・レンズの光
+        lp = p;                                                          // 光の筋・天井の光の輪
       } else {
-        // 光の粒: 下から上へのぼって、上で消える
-        float r = aQ.x, y = fract(p.y + time * (0.06 + 0.05 * r));
-        lp = vec3(p.x * (0.4 + 0.8 * y) + 0.02 * sin(time * 1.3 + r * 20.0), 0.03 + 0.9 * y, p.z * (0.6 + 0.6 * y) + 0.12 * y);
+        // 光の粒: 天井の光の輪から、光の筋の中をゆっくり降りてきて、下で消える
+        float r = aQ.x, y = fract(p.y + time * (0.04 + 0.04 * r)), rad = (0.17 + 0.45 * y) * 0.85;
+        lp = vec3(p.x * rad + 0.03 * sin(time * 1.3 + r * 20.0), -0.05 - 1.15 * y, p.z * rad + 0.03 * cos(time * 1.1 + r * 17.0));
         t = sin(3.1416 * y) * (0.5 + 0.5 * sin(time * 5.0 + r * 40.0));
       }
+      lp *= size;
       // ホログラムの乱れ: ときどき、横に細く切った所が一瞬ずれる
       float glt = step(0.985, fract(sin(floor(time * 9.0) * 12.9898 + seed * 78.233) * 43758.5453));
       lp.x += glt * 0.012 * sign(sin(lp.y * 70.0 + time * 40.0));
@@ -195,7 +203,7 @@
       if (part > 4.5 && part < 5.5) {
         float c = aP.z;
         vec2 o = vec2(c > 0.5 && c < 2.5 ? 1.0 : -1.0, c > 1.5 ? 1.0 : -1.0);
-        mv.xy += o * 0.006;
+        mv.xy += o * 0.008 * size;
         vQ = o;
       }
       vPart = part; vT = t; vK = k; vLY = lp.y;
@@ -228,33 +236,36 @@
         col = mix(col, cB, 0.25);
       } else if (vPart < 3.5) {                            // 触手
         a = 0.5 * (1.0 - vT) * (1.0 - abs(vQ.x));
-      } else if (vPart < 4.5) {                            // 光の筋
+      } else if (vPart < 4.5) {                            // 光の筋（天井の近くほど明るい）
         col = cA;
-        a = 0.06 * pow(1.0 - vT, 1.5) * (0.6 + 0.4 * sin(vLY * 40.0 - time * 3.0));
+        a = 0.045 * pow(1.0 - vT, 1.3) * (0.6 + 0.4 * sin(vLY * 40.0 + time * 3.0));
       } else if (vPart < 5.5) {                            // 光の粒
         col = mix(cA, vec3(1.0), 0.4);
         float r2 = dot(vQ, vQ);
         if (r2 > 1.0) discard;
         a = (1.0 - r2) * vT * 0.9;
-      } else {                                             // レンズの光
-        col = cA;
-        a = 0.55 * pow(1.0 - vT, 2.0);
+      } else {                                             // 天井の光の輪（明るい輪と、内側のぼんやりした光）
+        col = mix(cA, vec3(1.0), 0.2);
+        a = 0.95 * exp(-pow((vT - 0.72) * 9.0, 2.0)) + 0.22 * (1.0 - vT);
       }
       float scan = 0.72 + 0.28 * sin(vLY * 700.0 - time * 7.0);                        // 細かな走査線
       float band = 0.85 + 0.4 * pow(0.5 + 0.5 * sin(vLY * 9.0 - time * 2.2), 6.0);     // 下から上へ流れる光の帯
       float flick = 0.93 + 0.07 * sin(time * 53.0 + seed * 17.0) * sin(time * 17.0);
-      gl_FragColor = vec4(col * 1.25, a * scan * band * flick);
+      // 色は足し、うしろは少しだけ暗く透かす（明るい部屋でも水色や桃色が白く飛ばずに見える。暗い所では光って見える）
+      float A = a * scan * band * flick;
+      gl_FragColor = vec4(col * 1.25 * A, A * 0.5);
     }`;
   const TIME = { value: 0 };
   const tick = function () { TIME.value = (performance.now() / 1000) % 3600; };
 
   COL.HOLOJELLY = {
-    add: function (parent, pos, ry, seed) {
+    add: function (parent, pos, ry, seed, size) {
       if (!pos) return null;
       if (!geo) geo = build();
       const mat = new THREE.ShaderMaterial({
-        uniforms: { time: TIME, seed: { value: seed || 0 }, cA: { value: new THREE.Color(0.35, 0.90, 1.0) }, cB: { value: new THREE.Color(1.0, 0.45, 0.85) }, cC: { value: new THREE.Color(0.62, 0.50, 1.0) } },
-        vertexShader: VS, fragmentShader: FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+        uniforms: { time: TIME, seed: { value: seed || 0 }, size: { value: size || 1 }, cA: { value: new THREE.Color(0.35, 0.90, 1.0) }, cB: { value: new THREE.Color(1.0, 0.45, 0.85) }, cC: { value: new THREE.Color(0.62, 0.50, 1.0) } },
+        vertexShader: VS, fragmentShader: FS, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+        blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
       });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.set(pos[0], pos[1], pos[2]);
