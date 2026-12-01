@@ -479,6 +479,10 @@ function appMain() {
     camera.lookAt(_look.set(e[0] + d[0], e[1] + d[1], e[2] + d[2]));
   }
 
+  // 画面の真ん中の案内（E: … など）。テレビをつけて見ている間の案内は、視点を動かさないで PROMPT_IDLE 秒たつと消える（動かすと、また出る）。
+  // テレビのブラウザを操作している間（マウスが出ている）は、どの案内も出さない（キーはテレビへ行くので、案内のキーは使えない）
+  const PROMPT_IDLE = 3;
+  let promptText = '', promptMoved = 0;
   let last = performance.now();
   let benchN = 0, benchT = 0;
   function frame(now) {
@@ -515,8 +519,8 @@ function appMain() {
     last = now;
     const inp = readInput();
     const aboard = !!COL.aboard;
-    let shipText = '';
-    if (aboard) shipText = COL.shipStep(player, inp, dt, usePressed, skipPressed, callPressed).text;
+    let shipRes = null;
+    if (aboard) shipRes = COL.shipStep(player, inp, dt, usePressed, skipPressed, callPressed);
     else if (COL.pilot) COL.pilotStep(player, inp, dt);
     else if (COL.ride) COL.rideStep(player, inp, dt);
     else if (COL.driving) COL.driveStep(player, inp, dt);
@@ -544,7 +548,12 @@ function appMain() {
     const ht = aboard ? none : COL.updateHotel(dt, player, usePressed && free, skipPressed && free);
     const mn = aboard ? none : COL.updateMansion(dt, player, usePressed && free && !ht.used, skipPressed && free && !ht.used);
     COL.updateToast(dt);
-    $('prompt').textContent = aboard ? shipText : (vh.text || (busy ? '' : pt) || sp.text || ss.text || ht.text || mn.text || '');
+    // 案内: 当てはまる物の順に、最初の1つ。fade（テレビを見ている間の案内）は、視点を動かさないでいると消す
+    const pr = (aboard ? [shipRes] : [vh, { text: busy ? '' : pt }, sp, ss, ht, mn]).find(function (r) { return r.text; }) || none;
+    if (pr.text !== promptText || inp.yaw || inp.pitch || inp.f || inp.s || inp.ud || inp.jump) promptMoved = now;
+    promptText = pr.text;
+    $('prompt').textContent = pr.text;
+    $('prompt').classList.toggle('idle', (COL.tvPanelOpen && COL.tvPanelOpen()) || (!!pr.fade && now - promptMoved > PROMPT_IDLE * 1000));
     usePressed = callPressed = skipPressed = false;
     const eye = COL.toCyl(COL.eyePos(player)), wat = COL.waterAt(eye.theta, eye.z);
     COL.underwater = !!wat && eye.h < wat.level;

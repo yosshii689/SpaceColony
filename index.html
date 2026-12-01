@@ -19,8 +19,10 @@
   #prompt {
     position: fixed; left: 50%; top: 62%; transform: translateX(-50%); padding: 8px 18px;
     background: rgba(10, 20, 35, 0.6); color: #fff; border-radius: 8px; font-size: 16px; pointer-events: none;
+    transition: opacity 0.2s;
   }
   #prompt:empty { display: none; }
+  #prompt.idle { opacity: 0; transition: opacity 1s; }      /* テレビを見ている間、視点を動かさないでいると消える（js/app.js） */
   #shiphud {
     position: fixed; right: 12px; top: 12px; margin: 0; padding: 10px 14px; display: none;
     background: rgba(10, 20, 35, 0.55); color: #eef4fb; border-radius: 8px;

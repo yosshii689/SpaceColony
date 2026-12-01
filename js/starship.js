@@ -873,7 +873,7 @@
     if (mapOpen) { inp = { f: 0, s: 0, ud: 0, yaw: 0, pitch: 0 }; use = alt = call = false; }
     if (S.auto) autoStep(dt);
     if (COL.isFading()) use = alt = call = false;
-    let text = '';
+    let text = '', fade = false;
     doorStep(dt);
     if (S.mode === 'walk') {
       walkStep(inp, dt);
@@ -881,7 +881,7 @@
       const rm = SK.roomAt ? SK.roomAt(S.w.p) : null;
       if (rm !== S.room) { S.room = rm; if (rm) COL.toast(rm.name, 2.2); }
       const s = nearSpot();
-      if (s) text = spotAction(s, use, alt);
+      if (s) { text = spotAction(s, use, alt); fade = s.id === 'tv' && COL.tvOn(s.tv); }     // fade: テレビを見ている間の案内（じっとしていると消える。app.js）
       else if (S.auto) text = S.auto.kind === 'warp' ? 'ワープ中…' : S.auto.kind === 'undock' ? '発進中…' : '入港中…';
     } else if (S.mode === 'helm') text = helmStep(inp, dt, use, alt);
     else if (S.mode === 'craft' && S.craft) text = craftStep(inp, dt, use);
@@ -908,7 +908,7 @@
       p.vel = S.mode === 'craft' && S.craft ? S.craft.vel.slice() : (S.mode === 'helm' || S.auto) ? S.vel.slice() : dirW(S.w.v);
     }
     updateHud(dt);
-    return { text: text };
+    return { text: text, fade: fade };
   };
   let hudT = 0;
   function updateHud(dt) {
