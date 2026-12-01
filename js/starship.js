@@ -432,7 +432,7 @@
     if (s.id === 'tv') {
       const on = COL.tvOn(s.tv);
       if (use) COL.setTV(s.tv, !on);
-      return (s.tv === 'ship' ? 'シアター（空中の大画面）' : 'テレビ（空中に浮かぶ大画面）') + '　E: ' + (on !== !!use ? '消す' : 'つける');
+      return (s.tv === 'ship' ? 'シアター（空中の大画面）' : 'テレビ（空中に浮かぶ大画面）') + '　E: ' + (on !== !!use ? '消す' : 'つける') + '　Y: ネットを見る';
     }
     if (s.id === 'bed') {
       if (use || alt) sleep(use ? 7 : 18);

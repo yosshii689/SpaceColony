@@ -19,26 +19,42 @@
   function mat(fs, uniforms) {
     return new THREE.ShaderMaterial({ vertexShader: VS, fragmentShader: fs, uniforms: uniforms, depthTest: false, depthWrite: false });
   }
+  // 奥行きの画像から、カメラから見た位置を戻す
+  //  ・奥行きの画像は highp で読む。精度を書かないと画像を読む値は lowp になり、GPU によっては（RTX など）
+  //    16 ビットの小数に丸められる。すると となりの画素との奥行きの差が消えて、平らな壁が段々に見え、
+  //    壁に近づくと縞の陰りが何本も出て、視線を動かすたびに動いていた
+  //  ・位置は「読んだ画素の中心」で計算する（陰りは半分の解像度で描くので、その画素の中心は奥行きの画像の
+  //    ちょうど画素の境目に来る。境目のままだと、どちらの画素を読むかが丸めで入れ替わる）
   const DEPTH = `
-    uniform sampler2D tDepth;
+    #ifdef GL_FRAGMENT_PRECISION_HIGH
+      uniform highp sampler2D tDepth;
+    #else
+      uniform sampler2D tDepth;
+    #endif
     uniform mat4 projInv;
+    uniform vec2 dRes;                // 奥行きの画像の画素数
+    vec2 texel(vec2 uv) { return (floor(uv * dRes) + 0.5) / dRes; }
     vec3 viewPos(vec2 uv) {
+      uv = texel(uv);
       vec4 c = projInv * vec4(uv * 2.0 - 1.0, texture2D(tDepth, uv).x * 2.0 - 1.0, 1.0);
       return c.xyz / c.w;
     }`;
+  const dRes = { value: new THREE.Vector2(1, 1) };
   // ---- 隅の陰り ----
   const mAO = mat(DEPTH + `
     uniform vec2 px, pscale;          // px: 奥行きの画像の1画素, pscale: 1m が画面の何割に当たるか（距離 1m のとき）
     varying vec2 vUv;
     float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
     void main() {
-      float d = texture2D(tDepth, vUv).x;
+      vec2 uv0 = texel(vUv);            // この画素で使う、奥行きの画像の1画素（その中心）
+      float d = texture2D(tDepth, uv0).x;
       if (d >= 0.999999) { gl_FragColor = vec4(1.0); return; }
-      vec3 P = viewPos(vUv);
+      vec3 P = viewPos(uv0);
       float dist = -P.z;
       if (dist > 260.0) { gl_FragColor = vec4(1.0); return; }
-      vec3 Pr = viewPos(vUv + vec2(px.x, 0.0)), Pl = viewPos(vUv - vec2(px.x, 0.0));
-      vec3 Pu = viewPos(vUv + vec2(0.0, px.y)), Pd = viewPos(vUv - vec2(0.0, px.y));
+      // 面の向きは、となりの画素（の中心）との差から
+      vec3 Pr = viewPos(uv0 + vec2(px.x, 0.0)), Pl = viewPos(uv0 - vec2(px.x, 0.0));
+      vec3 Pu = viewPos(uv0 + vec2(0.0, px.y)), Pd = viewPos(uv0 - vec2(0.0, px.y));
       vec3 dx = abs(Pr.z - P.z) < abs(P.z - Pl.z) ? Pr - P : P - Pl;
       vec3 dy = abs(Pu.z - P.z) < abs(P.z - Pd.z) ? Pu - P : P - Pd;
       vec3 N = normalize(cross(dx, dy));
@@ -47,13 +63,13 @@
       for (int i = 0; i < 12; i++) {
         float a = ang + float(i) * 2.39996, rr = sqrt((float(i) + 0.5) / 12.0) * radius;
         vec2 o = vec2(cos(a), sin(a)) * rr * pscale / dist;
-        vec3 v = viewPos(vUv + o) - P;
+        vec3 v = viewPos(uv0 + o) - P;
         float l = length(v);
         occ += max(dot(N, v) / (l + 1e-4) - 0.10, 0.0) * (1.0 - smoothstep(radius * 0.7, radius * 1.7, l));
       }
       float ao = clamp(1.0 - occ / 12.0 * 2.3, 0.0, 1.0);
       gl_FragColor = vec4(mix(ao, 1.0, smoothstep(140.0, 260.0, dist)));
-    }`, { tDepth: { value: null }, projInv: { value: new THREE.Matrix4() }, px: { value: new THREE.Vector2() }, pscale: { value: new THREE.Vector2() } });
+    }`, { tDepth: { value: null }, projInv: { value: new THREE.Matrix4() }, dRes: dRes, px: { value: new THREE.Vector2() }, pscale: { value: new THREE.Vector2() } });
   // 陰りのざらつきを、奥行きの近い画素どうしでならす
   const mAOBlur = mat(DEPTH + `
     uniform sampler2D tAO;
@@ -67,7 +83,7 @@
         sum += texture2D(tAO, uv).r * w; wsum += w;
       }
       gl_FragColor = vec4(sum / wsum);
-    }`, { tDepth: { value: null }, projInv: mAO.uniforms.projInv, tAO: { value: null }, px: { value: new THREE.Vector2() } });
+    }`, { tDepth: { value: null }, projInv: mAO.uniforms.projInv, dRes: dRes, tAO: { value: null }, px: { value: new THREE.Vector2() } });
   // ---- 光のにじみ ----
   const mBright = mat(`
     uniform sampler2D tex;
@@ -191,6 +207,7 @@
       mAO.uniforms.tDepth.value = mAOBlur.uniforms.tDepth.value = rtScene.depthTexture;
       mAO.uniforms.projInv.value.copy(camera.projectionMatrixInverse);
       mAO.uniforms.px.value.set(1 / W, 1 / H);
+      dRes.value.set(W, H);
       const pe = camera.projectionMatrix.elements;
       mAO.uniforms.pscale.value.set(pe[0] * 0.5, pe[5] * 0.5);
       run(renderer, mAO, rtAO);

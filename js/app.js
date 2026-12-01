@@ -37,6 +37,7 @@ function appMain() {
   const baseDpr = AA ? Math.min(window.devicePixelRatio || 1, 2) : 1;
   renderer.setPixelRatio(baseDpr);
   document.body.appendChild(renderer.domElement);
+  COL.gameCanvas = renderer.domElement;           // テレビのブラウザの操作からゲームに戻るとき、マウスを戻す先（テレビの画面のクリックも、ここで受ける）
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(70, 1, 0.25, 60000);
   COL.buildWorld(scene);
@@ -246,6 +247,11 @@ function appMain() {
   const locked = function () { return document.pointerLockElement === renderer.domElement; };
   window.addEventListener('keydown', function (e) {
     if (BOOT.titleOn || (e.target && e.target.tagName === 'INPUT')) return;      // タイトル画面で名前を打っている間など
+    // テレビのブラウザを操作している間（マウスが出ている）: Esc でゲームに戻る。ほかのキーはテレビへ（js/tv.js）か、使わない
+    if (COL.tvPanelOpen && COL.tvPanelOpen()) {
+      if (e.code === 'Escape') { e.preventDefault(); COL.tvClosePanel(true); }
+      return;
+    }
     if (COL.shipKey(e)) { e.preventDefault(); return; }                         // 宇宙船の星図を開いている間
     if (e.code === 'Space' || e.code.indexOf('Arrow') === 0) e.preventDefault();
     if (e.repeat) return;
@@ -273,6 +279,8 @@ function appMain() {
     if (e.code === 'KeyR') { resMode = (resMode + 1) % RES_MODES.length; applyRes(RES_MODES[resMode] || 1); resCeil = 1; }
     // 数字キーで見どころへ移動
     if (e.code === 'KeyE') usePressed = true;
+    // Y: 近くのテレビでインターネット（テレビにブラウザを映して、マウスとキーボードで操作できるようにする）
+    if (e.code === 'KeyY' && !COL.pilot && !COL.mapOpen() && COL.tvOpenPanel && COL.tvOpenPanel(player)) { for (const k in keys) keys[k] = false; sprint = false; return; }
     if (e.code === 'KeyC' && !COL.pilot) callPressed = true;                // 車を呼ぶ（惑星の上では、自分の船を呼ぶ）
     if (e.code === 'KeyQ') skipPressed = true;                // 時間を飛ばす（モノレール・ベッド）
     if ((COL.pilot || COL.aboard) && /^Digit\d$/.test(e.code)) return;       // 操縦中・宇宙船の中は場所の移動をしない
@@ -348,9 +356,12 @@ function appMain() {
     location.href = location.pathname;
   });
   $('start').addEventListener('click', function () { COL.initSound(); renderer.domElement.requestPointerLock(); });
-  renderer.domElement.addEventListener('click', function () { if (!locked()) renderer.domElement.requestPointerLock(); });
+  renderer.domElement.addEventListener('click', function () {
+    if (COL.tvPanelOpen && COL.tvPanelOpen()) COL.tvClosePanel(false);           // テレビのブラウザの操作中に、テレビの外をクリック → ゲームに戻る
+    if (!locked()) renderer.domElement.requestPointerLock();
+  });
   document.addEventListener('pointerlockchange', function () {
-    $('start').style.display = (locked() || COL.mapOpen() || COL.shipMenuOpen() || $('title').style.display !== 'none') ? 'none' : '';
+    $('start').style.display = (locked() || COL.mapOpen() || COL.shipMenuOpen() || (COL.tvPanelOpen && COL.tvPanelOpen()) || $('title').style.display !== 'none') ? 'none' : '';
     if ($('start').style.display === '') {
       showSaved();
       $('moneyIn').value = String(Math.round(COL.save.money)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');

@@ -571,7 +571,7 @@
       if (e[1] < t.y || e[1] > t.y + FH || Math.hypot(e[0] - t.p[0], e[2] - t.p[1]) > t.r) continue;
       const on = COL.tvOn(t.id);
       if (use) { COL.setTV(t.id, !on); return { text: '', used: true }; }
-      return { text: 'E: テレビを' + (on ? '消す' : 'つける'), used: false };
+      return { text: 'E: テレビを' + (on ? '消す' : 'つける') + '　Y: ネットを見る', used: false };
     }
     // ベッド
     for (let k = 0; k < beds.length; k++) {

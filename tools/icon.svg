@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <!-- ゲームを開くアイコン: 夜空に浮かぶ輪の形のコロニーと、遠くの惑星 -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1a2d5c"/>
+      <stop offset="1" stop-color="#060a16"/>
+    </linearGradient>
+    <radialGradient id="planet" cx="0.35" cy="0.32" r="0.75">
+      <stop offset="0" stop-color="#ffd98a"/>
+      <stop offset="1" stop-color="#c8562a"/>
+    </radialGradient>
+    <linearGradient id="front" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#7fe0ff"/>
+      <stop offset="1" stop-color="#3a7bea"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="26" fill="url(#bg)"/>
+  <g fill="#fff">
+    <circle cx="22" cy="24" r="1.6"/><circle cx="40" cy="14" r="1.1"/><circle cx="62" cy="26" r="1.3"/>
+    <circle cx="18" cy="52" r="1.1"/><circle cx="108" cy="62" r="1.4"/><circle cx="100" cy="104" r="1.1"/>
+    <circle cx="26" cy="104" r="1.3"/><circle cx="70" cy="112" r="1"/>
+  </g>
+  <circle cx="94" cy="32" r="13" fill="url(#planet)"/>
+  <g transform="rotate(-16 62 74)">
+    <!-- 奥の半分 -->
+    <path d="M 18 74 A 44 17 0 0 1 106 74" fill="none" stroke="#2c58a0" stroke-width="10"/>
+    <!-- 中心と輻（スポーク） -->
+    <g stroke="#9fb8dc" stroke-width="2.4">
+      <line x1="62" y1="74" x2="22" y2="70"/><line x1="62" y1="74" x2="102" y2="78"/>
+      <line x1="62" y1="74" x2="50" y2="58"/><line x1="62" y1="74" x2="74" y2="90"/>
+    </g>
+    <ellipse cx="62" cy="74" rx="10" ry="7" fill="#dbe9ff"/>
+    <ellipse cx="62" cy="72" rx="5" ry="3" fill="#7fb6ff"/>
+    <!-- 手前の半分（緑の土地と、窓の明かり） -->
+    <path d="M 18 74 A 44 17 0 0 0 106 74" fill="none" stroke="url(#front)" stroke-width="10"/>
+    <path d="M 24 80 A 40 13 0 0 0 100 80" fill="none" stroke="#7be08a" stroke-width="3" stroke-dasharray="9 5"/>
+  </g>
+</svg>

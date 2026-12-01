@@ -489,7 +489,7 @@
     if (best.kind === 'tv') {
       const on = COL.tvOn(best.id);
       if (use) { COL.setTV(best.id, !on); return { text: '', used: true }; }
-      return { text: 'E: テレビを' + (on ? '消す' : 'つける'), used: false };
+      return { text: 'E: テレビを' + (on ? '消す' : 'つける') + '　Y: ネットを見る', used: false };
     }
     if (best.kind === 'jacuzzi') {
       if (use) { spotBub = !spotBub; return { text: '', used: true }; }

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=スペースコロニー
+Name[en]=Space Colony
+Comment=ゲームを開く（このフォルダの start.sh を動かす）
+Exec=sh -c "exec \\"\\$(dirname \\"\\$1\\")/start.sh\\"" sh %k
+Icon=applications-games
+Terminal=false
+Categories=Game;

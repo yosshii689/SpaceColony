@@ -590,6 +590,9 @@ ${lampGL}
       vec3 N = normalize(vN), Vd = normalize(camL - vL);
       int s = int(vS + 0.5);
       bool inB = vL.z > ${f(DOOR_Z + 0.3)};
+      // 場所で決まる見た目（吹き抜けの中か・木の壁か・どの天井の灯りか）は、面の少し手前の点で決める
+      //  （階段の端や吹き抜けの縁のように面がちょうど境目にあると、画素ごとに判定が入れ替わって砂嵐のようにちらつく）
+      vec3 pc = vL + N * 0.02;
       if ((s == 21 || s == 22) && winMask(vL) > 0.0) discard;
       if ((s == 5 || s == 22) && inB && holeAt(vL.xz) && vL.y > ${f(CE1 - 0.1)} && vL.y < ${f(FL2 + 0.1)}) discard;
       if ((s == 18 || s == 23) && bulkOpen(vL.xy)) discard;
@@ -610,7 +613,7 @@ ${lampGL}
       float shin = 24.0, ks = 0.03, metal = 0.0, gloss = 0.0, sheen = 0.0, rough = 0.5;
       float dk = clamp(1.0 - length(fwidth(vL)) * 3.0, 0.0, 1.0);          // 遠い所は細かい模様を消す
       if (s == 5 || s == 24) {
-        int zone = s == 5 ? floorZone(vL) : 0;
+        int zone = s == 5 ? floorZone(pc) : 0;
         vec2 q = (s == 24 && abs(N.y) < 0.5) ? (abs(N.x) > abs(N.z) ? vL.zy : vL.xy) : vL.xz;     // 壁の大理石は壁の面の模様
         if (zone == 0) {
           base = marble(q, dk) * (s == 24 ? vC : vec3(1.0));
@@ -651,8 +654,8 @@ ${lampGL}
       } else if (s == 1 || s == 21 || s == 23) {
         vec3 Na = abs(N);
         float u = Na.x > Na.z ? vL.z : vL.x;
-        float fl = vL.y < ${f(CE1 + 0.5)} ? ${f(FL1)} : ${f(FL2)}, ce = vL.y < ${f(CE1 + 0.5)} && !holeAt(vL.xz) ? ${f(CE1)} : ${f(CE2)};
-        if (inB && woodWall(vL) && s != 1) {
+        float fl = vL.y < ${f(CE1 + 0.5)} ? ${f(FL1)} : ${f(FL2)}, ce = vL.y < ${f(CE1 + 0.5)} && !holeAt(pc.xz) ? ${f(CE1)} : ${f(CE2)};
+        if (inB && woodWall(pc) && s != 1) {
           base = vec3(0.33, 0.20, 0.11) * (0.86 + 0.2 * svn(vec2(u * 0.7, vL.y * 9.0)) * dk);
           base *= 1.0 - 0.5 * lineAA(fract(u / 1.2 + 0.5) - 0.5, 0.004);
           gloss = 0.35; rough = 0.1; ks = 0.04; shin = 70.0;
@@ -666,7 +669,7 @@ ${lampGL}
         base = mix(base, vec3(0.85, 0.66, 0.36), bb);
         if (inB) emis += ${LCOL} * smoothstep(ce - 1.6, ce - 0.05, vL.y) * 0.22 * lampK;
       } else if (s == 13 || s == 22) {
-        float cyl = ceilOf(vL);
+        float cyl = ceilOf(pc);
         vec2 q = (floor(vL.xz / ${f(LS)}) + 0.5) * ${f(LS)};
         float d = length(vL.xz - q);
         base = vC * (1.0 - 0.18 * gridLine(vL.xz, ${f(LS)}, 0.05)) * (1.0 - 0.10 * gridLine(vL.xz + ${f(LS / 2)}, ${f(LS / 2)}, 0.02));
@@ -727,12 +730,12 @@ ${lampGL}
         shin = 16.0; ks = 0.02;
       }
       vec3 dif, spc;
-      if (inB) roomLight(vL, N, Vd, shin, dif, spc); else domeLight(vL, N, Vd, shin, dif, spc);
+      if (inB) roomLight(pc, N, Vd, shin, dif, spc); else domeLight(vL, N, Vd, shin, dif, spc);
       vec3 c = base * dif * (1.0 - metal) + spc * mix(vec3(ks), base, metal);
       if (gloss > 0.0) {
         float F = mix(ks, 1.0, pow(1.0 - max(dot(N, Vd), 0.0), 5.0));
         vec3 R = reflect(-Vd, N);
-        vec3 env = inB ? roomRefl(vL, R, rough) : skyCol(R) * (0.25 + 0.75 * domeVis(vL + N * 0.1, R));
+        vec3 env = inB ? roomRefl(pc, R, rough) : skyCol(R) * (0.25 + 0.75 * domeVis(vL + N * 0.1, R));
         c += env * gloss * mix(vec3(F), base, metal);
       }
       if (sheen > 0.0) c += base * dif * sheen * pow(1.0 - max(dot(N, Vd), 0.0), 2.0);
@@ -1249,7 +1252,7 @@ ${lampGL}
     const zA = IN_Z, zB = HOLE.z1, hx = HOLE.x;
     for (let sd = -1; sd <= 1; sd += 2) {
       mb.quad([sd * hx, CE1, zA], [sd * hx, CE1, zB], [sd * hx, FL2, zB], [sd * hx, FL2, zA], GOLD, 9, [-sd, 0, 0]);
-      mb.box(sd * (hx - 0.05), CE1 - 0.06, (zA + zB) / 2, 0.1, 0.08, zB - zA, [1.0, 0.85, 0.6], 2);
+      mb.box(sd * (hx - 0.05), CE1 - 0.06, (zA + zB - 0.01) / 2, 0.1, 0.08, zB - zA - 0.01, [1.0, 0.85, 0.6], 2);   // 階段の端の面の 1cm 手前で止める
     }
     mb.quad([-hx, CE1, zB], [hx, CE1, zB], [hx, FL2, zB], [-hx, FL2, zB], GOLD, 9, [0, 0, -1]);
     mb.box(0, CE1 - 0.06, zB - 0.05, 2 * hx, 0.08, 0.1, [1.0, 0.85, 0.6], 2);
@@ -1278,7 +1281,7 @@ ${lampGL}
     const zp = DOOR_Z + WALL_T / 2;
     const pane = function (x0, x1, y0, y1) { glass.quad([x0, y0, zp], [x1, y0, zp], [x1, y1, zp], [x0, y1, zp], [1, 1, 1], 0, [0, 0, 1]); };
     // ドア（足もとは大理石の敷居）
-    mb.box(0, FL1 - 0.06, DOOR_PZ, 2 * DOOR_HW + 0.2, 0.12, WALL_T + 0.3, [1, 1, 1], 24);
+    mb.box(0, FL1 - 0.057, DOOR_PZ, 2 * DOOR_HW + 0.2, 0.12, WALL_T + 0.3, [1, 1, 1], 24);     // 床と砂より 3mm 高く
     mb.quad([-DOOR_HW, DOOR_TOP, DOOR_Z], [DOOR_HW, DOOR_TOP, DOOR_Z], [DOOR_HW, DOOR_TOP, IN_Z], [-DOOR_HW, DOOR_TOP, IN_Z], GOLD, 9, [0, -1, 0]);
     for (let sd = -1; sd <= 1; sd += 2) mb.quad([sd * DOOR_HW, FL1, DOOR_Z], [sd * DOOR_HW, DOOR_TOP, DOOR_Z], [sd * DOOR_HW, DOOR_TOP, IN_Z], [sd * DOOR_HW, FL1, IN_Z], GOLD, 9, [-sd, 0, 0]);
     // 吹き抜けのガラスの壁（ドアの枠をよけた形）
@@ -1296,7 +1299,7 @@ ${lampGL}
     mb.quad([-dx, dy, DOOR_Z], [dx, dy, DOOR_Z], [dx, dy, IN_Z], [-dx, dy, IN_Z], GOLD, 9, [0, 1, 0]);
     pane(-dx, dx, dy, ay1);
     for (const zz of [DOOR_Z - 0.06, IN_Z + 0.06]) {
-      for (let sd = -1; sd <= 1; sd += 2) mb.box(sd * (DOOR_HW + 0.35), (FL1 + dy) / 2, zz, 0.7, dy - FL1, 0.12, BLACK_L, 11);
+      for (let sd = -1; sd <= 1; sd += 2) mb.box(sd * (DOOR_HW + 0.354), (FL1 + dy) / 2, zz, 0.7, dy - FL1, 0.12, BLACK_L, 11);   // 金の戸枠の面から 4mm 外
       mb.box(0, DOOR_TOP + 0.3, zz, 2 * DOOR_HW + 1.4, 0.6, 0.12, BLACK_L, 11);
       for (let sd = -1; sd <= 1; sd += 2) mb.box(sd * (DOOR_HW + 0.03), (FL1 + DOOR_TOP) / 2, zz + Math.sign(zz - DOOR_PZ) * 0.04, 0.06, DOOR_TOP - FL1, 0.1, GOLD, 9);
       mb.box(0, DOOR_TOP + 0.03, zz + Math.sign(zz - DOOR_PZ) * 0.04, 2 * DOOR_HW, 0.06, 0.1, GOLD, 9);
@@ -1500,7 +1503,7 @@ ${lampGL}
       for (let k = 0; k < NS; k++) {
         const z0 = ST.z0 + k * run, top = FL1 + (k + 1) * rise;
         mb.box(xc, (FL1 + top) / 2, z0 + run / 2, w, top - FL1, run, MARBLE, 24);
-        mb.box(xc, top - 0.015, z0 + 0.03, w, 0.03, 0.06, GOLD, 9);
+        mb.box(xc, top - 0.012, z0 + 0.027, w + 0.006, 0.03, 0.06, GOLD, 9);     // 段の上面・前面・横から 3mm 出す（同じ面に重なるとちらつく）
         solid(1, xc - w / 2, xc + w / 2, FL1, top, z0, z0 + run); solid(2, xc - w / 2, xc + w / 2, FL1, top, z0, z0 + run);
       }
       // 内側の手すり（ガラスと金の手すり）
@@ -2033,8 +2036,9 @@ ${lampGL}
       sbox(rm, 2, (x0 + 29) / 2, y, zb, 29 - x0, CE2 - y, 0.3, ROOM_IV, 1);
       rm.box(30.75, (y + 3.4 + CE2) / 2, zb, 3.5, CE2 - y - 3.4, 0.3, ROOM_IV, 1);
       sectWall(rm, 1, zb, 0.3, 32.5, 99, ROOM_IV, 1, ROOM_IV, 1);
-      for (const x of [28.95, 32.55]) rm.box(x, y + 1.75, zb, 0.1, 3.5, 0.42, GOLD, 9);
-      rm.box(30.75, y + 3.45, zb, 3.7, 0.1, 0.42, GOLD, 9);
+      // 金の枠は壁の端の面をまたいで覆う（端の面と枠の面が同じ所にあると、画素ごとに入れ替わってちらつく）
+      for (const x of [29.0, 32.5]) rm.box(x, y + 1.75, zb, 0.1, 3.5, 0.42, GOLD, 9);
+      rm.box(30.75, y + 3.36, zb, 3.7, 0.1, 0.42, GOLD, 9);
       // 部屋の中の腰板（くるみ・高さ 3.6m）と金の線: 内側の壁・後ろの壁・仕切りの両面・前の壁
       const wain = function (x, z, sx, sz) {
         rm.box(x, y + 1.8, z, sx, 3.6, sz, WALNUT, 7);
@@ -2259,7 +2263,7 @@ ${lampGL}
       P(G.cyl, sd * 7.3, 1.0, -1.0, Math.PI / 2, 0, 0, 0.45, 4.2, 0.45, D, 6);          // 機関砲
       P(G.cyl, sd * 1.8, 1.4, -5.6, Math.PI / 2, 0, 0, 1.8, 1.6, 1.8, D, 6);            // エンジン
       P(G.cyl, sd * 1.8, 1.4, -6.45, Math.PI / 2, 0, 0, 1.4, 0.2, 1.4, [0.35, 0.85, 1.0], 2);
-      P(G.box, sd * 1.6, 0.1, 0, 0, 0, 0, 0.4, 0.4, 8, D, 6);                           // そり
+      P(G.box, sd * 1.58, 0.1, 0, 0, 0, 0, 0.4, 0.4, 8, D, 6);                          // そり（胴体の横の面より 2cm 内側。同じ面に重なるとちらつく）
       P(G.box, sd * 7.6, 1.2, -3.8, 0, 0, 0, 0.3, 0.3, 0.3, sd < 0 ? [0.1, 1, 0.2] : [1, 0.1, 0.1], 2);
     }
     P(G.box, 0, 0.35, 5.2, 0, 0, 0, 0.6, 0.6, 3.2, D, 6);                              // 採掘レーザー
