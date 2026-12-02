@@ -51,7 +51,41 @@
   #tpMenu .key { display: inline-block; min-width: 1.4em; margin-right: 8px; border-radius: 4px; background: #e6c27a; color: #222; font-weight: bold; }
   #tpMenu .note { font-size: 13px; color: #b9c6d4; }
   #fade { position: fixed; inset: 0; background: #000; opacity: 0; transition: opacity 1.1s; pointer-events: none; z-index: 5; }
-  body.photo #hud, body.photo #help, body.photo #prompt, body.photo #shiphud, body.photo #toast, body.photo .mark { display: none; }
+  body.photo #hud, body.photo #help, body.photo #prompt, body.photo #shiphud, body.photo #toast, body.photo .mark, body.photo #minoHud, body.photo #minoPop { display: none; }
+  /* テトトリ屋さん（js/mino.js）: 右上の欄・真ん中の大きな文字・話しかけたときの画面 */
+  #minoHud {
+    position: fixed; right: 12px; top: 12px; margin: 0; padding: 10px 14px; display: none; z-index: 2;
+    background: rgba(8, 16, 34, 0.68); color: #eaf8ff; border-radius: 8px; border: 1px solid rgba(143, 240, 255, 0.5);
+    font: 14px/1.55 "Yu Gothic UI", "Meiryo", sans-serif; white-space: pre; pointer-events: none;
+  }
+  #minoPop {
+    position: fixed; left: 50%; top: 42%; transform: translate(-50%, -50%) scale(0.7); opacity: 0; pointer-events: none; z-index: 3;
+    font: bold 46px "Yu Gothic UI", "Meiryo", sans-serif; white-space: nowrap; text-shadow: 0 0 14px rgba(0, 0, 0, 0.75), 0 0 30px rgba(120, 220, 255, 0.6);
+    transition: opacity 0.35s, transform 0.35s;
+  }
+  #minoPop.on { opacity: 1; transform: translate(-50%, -50%) scale(1); transition: opacity 0.12s, transform 0.18s cubic-bezier(0.2, 1.6, 0.4, 1); }
+  #minoPop.big { font-size: 84px; text-shadow: none; color: transparent !important; filter: drop-shadow(0 0 10px rgba(0, 0, 0, 0.7)) drop-shadow(0 0 26px rgba(255, 220, 120, 0.8));
+    background: linear-gradient(90deg, #ff6b73, #ffd84a, #94e64d, #3fd9cc, #4d8cff, #a875ff); -webkit-background-clip: text; background-clip: text; }
+  #minoFlash { position: fixed; inset: 0; background: #fff; opacity: 0; pointer-events: none; z-index: 4; }
+  #minoMenu {
+    position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(860px, 94vw); max-height: 92vh; overflow-y: auto; display: none; z-index: 6;
+    padding: 18px 24px 16px; background: rgba(8, 16, 34, 0.92); color: #fff; border-radius: 14px; border: 1px solid rgba(143, 240, 255, 0.55);
+    font: 16px/1.6 "Yu Gothic UI", "Meiryo", sans-serif; text-align: center;
+  }
+  #minoMenu .mt { font-size: 30px; font-weight: bold; letter-spacing: 0.1em; background: linear-gradient(90deg, #ff6b73, #ffd84a, #94e64d, #3fd9cc, #4d8cff, #a875ff); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  #minoMenu .say { margin: 6px 0 14px; color: #dfeaf5; }
+  #minoMenu .lv { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+  #minoMenu .opts { display: flex; gap: 14px; justify-content: center; margin: 6px 0 10px; }
+  #minoMenu button { position: relative; padding: 10px 8px; border: 1px solid rgba(255, 255, 255, 0.3); border-radius: 10px; cursor: pointer; background: rgba(255, 255, 255, 0.08); color: #fff; font: inherit; }
+  #minoMenu button:hover { background: rgba(143, 240, 255, 0.22); }
+  #minoMenu .lv button b { display: block; font-size: 20px; }
+  #minoMenu .lv button span { display: block; font-size: 13px; color: #bcd2e6; }
+  #minoMenu .lv button .rw { color: #ffd84a; font-weight: bold; font-size: 14px; }
+  #minoMenu .lv button i { position: absolute; right: 7px; top: 4px; color: #ffd84a; font-style: normal; }
+  #minoMenu .key { display: inline-block; min-width: 1.4em; margin-right: 6px; border-radius: 4px; background: #e6c27a; color: #222; font-weight: bold; font-size: 13px; }
+  #minoMenu .lv .key { position: absolute; left: 7px; top: 6px; margin: 0; }
+  #minoMenu .note { margin-top: 14px; font-size: 13px; color: #b9c6d4; }
+  #minoMenu .close { margin-top: 12px; min-width: 180px; }
   body:not(.dev) .dev-only, body.dev .nrm-only { display: none; }
   #title button.dev { background: #5a4a7a; font-size: 17px; }
   #title button.dev:hover { background: #6e5b94; }
@@ -290,6 +324,7 @@
 <script src="js/tv.js"></script>
 <script src="js/mansion.js"></script>
 <script src="js/hotel.js"></script>
+<script src="js/mino.js"></script>
 <script src="js/ship_build.js"></script>
 <script src="js/ship_space.js"></script>
 <script src="js/planet_math.js"></script>

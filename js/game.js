@@ -44,6 +44,19 @@
   ECON.SHIP_PRICE = 30000000;
   ECON.WARP_PRICE = 10000000;
   ECON.JELLY_PRICE = 100000000;
+  // テトトリ屋さん（js/mino.js）: レベルごとの、クリアまでに消す行の数・1段落ちる秒数・クリアの賞金 [Cr]
+  ECON.MINO = [
+    { lines: 6, every: 0.90, reward: 10000 },
+    { lines: 8, every: 0.75, reward: 20000 },
+    { lines: 10, every: 0.62, reward: 30000 },
+    { lines: 12, every: 0.50, reward: 50000 },
+    { lines: 14, every: 0.40, reward: 80000 },
+    { lines: 16, every: 0.31, reward: 130000 },
+    { lines: 18, every: 0.24, reward: 220000 },
+    { lines: 20, every: 0.18, reward: 360000 },
+    { lines: 22, every: 0.13, reward: 600000 },
+    { lines: 25, every: 0.09, reward: 1000000 },
+  ];
   ECON.CRAFT_HOLD = 10;          // 採掘艇に1回で積める数（レアは数えない）
   ECON.SHIP_HOLD = 30;           // 母船の貨物室に入る数（レアは数えない）
   // enemies: 現れる宇宙人の船の数, hp: 敵1機を落とすのに要る命中数, dmg: 敵の弾1発で減るシールド, bounty: 1機落とした報酬
@@ -123,7 +136,8 @@
     for (let k = 0; k < LAMPS; k++) lamps.push(k === 0 ? 1 : 0);      // 最初は居間だけ点いている
     return { id: '', name: '', dev: false, created: 0, updated: 0,
              money: 0, owned: false, trips: 0, day: 1, lamps: lamps, clock: 10, pos: null, hotelPaid: false, hotelVisited: false,
-             shipOwned: false, warpOwned: false, jelly: false, shipHold: {}, shipAt: null, planetsVisited: {} };
+             shipOwned: false, warpOwned: false, jelly: false, shipHold: {}, shipAt: null, planetsVisited: {},
+             minoClear: 0, minoHi: 0 };                                  // テトトリ屋さん: クリアしたレベル（1つずつのビット）・一番の得点
   };
   const num = function (v, d) { return typeof v === 'number' && isFinite(v) ? v : d; };
   const vec3 = function (a) { return Array.isArray(a) && a.length === 3 && a.every(function (v) { return typeof v === 'number' && isFinite(v); }); };
@@ -143,6 +157,7 @@
     if (d.shipHold && typeof d.shipHold === 'object') for (const id in d.shipHold) if (ECON.ITEMS[id] && (d.shipHold[id] | 0) > 0) s.shipHold[id] = d.shipHold[id] | 0;
     // 降り立ったことのある惑星（'宙域:番号' → 1）
     if (d.planetsVisited && typeof d.planetsVisited === 'object') for (const k in d.planetsVisited) if (/^\d+:\d+$/.test(k)) s.planetsVisited[k] = 1;
+    s.minoClear = (d.minoClear | 0) & 1023; s.minoHi = Math.max(0, num(d.minoHi, 0));
     const a = d.shipAt;
     if (s.shipOwned && a && typeof a === 'object' && vec3(a.w) && vec3(a.P) && Array.isArray(a.q) && a.q.length === 4) {
       const reg = Math.max(0, Math.min(ECON.REGIONS.length - 1, a.region | 0));

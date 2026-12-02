@@ -114,6 +114,22 @@
     else if (kind === 'pulse') tone1('sawtooth', 90, 900, 1.2, 0.07);        // パルスエンジンの起動
     else if (kind === 'land') noise1(500, 0.9, 0.18);                        // 着陸（脚が地面に着く）
     else if (kind === 'takeoff') noise1(1400, 1.6, 0.16);                    // 離陸の噴射
+    else if (kind === 'thud') { noise1(260, 0.7, 0.40); tone1('sine', 95, 38, 0.5, 0.22); }   // 巨大なミノが一気に落ちて着いた（js/mino.js）
+    else if (kind === 'blast') {                                              // そろった段が砕ける（ドンッ。js/mino.js）
+      noise1(2600, 0.6, 0.38);
+      const o = ctx.createOscillator(), og = ctx.createGain();
+      o.type = 'sine'; o.frequency.setValueAtTime(150, t0); o.frequency.exponentialRampToValueAtTime(40, t0 + 0.5);
+      og.gain.setValueAtTime(0.32, t0); og.gain.exponentialRampToValueAtTime(0.0005, t0 + 0.55);
+      o.connect(og); og.connect(master); o.start(t0); o.stop(t0 + 0.6);
+    }
+    else if (kind === 'fanfare') {                                            // 4行そろえて消した・レベルクリア（ド・ミ・ソ・ド）
+      [523, 659, 784, 1047].forEach(function (f, i) {
+        const o = ctx.createOscillator(), gg = ctx.createGain(), t1 = t0 + i * 0.11, len = i === 3 ? 0.7 : 0.16;
+        o.type = 'square'; o.frequency.value = f;
+        gg.gain.setValueAtTime(0.0001, t1); gg.gain.linearRampToValueAtTime(0.06, t1 + 0.01); gg.gain.exponentialRampToValueAtTime(0.0005, t1 + len);
+        o.connect(gg); gg.connect(master); o.start(t1); o.stop(t1 + len + 0.05);
+      });
+    }
   };
   COL.toggleMute = function () {
     muted = !muted;

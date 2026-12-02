@@ -1367,6 +1367,7 @@
     }
     return s;
   }
+  COL.addSolidBox = addSolid;                    // ほかの所から当たり判定を足す（浜のテトトリ屋さんの屋台など。js/mino.js）
   // 当たり判定を一時的に外す（ホテルの部屋の中にいる間、その建物の本体など）。COL.solidSkip(s) が true なら無いものとする
   const skip = function (s) { return COL.solidSkip ? COL.solidSkip(s) : false; };
   const solidsAt = function (i, u, z) { return solids.get(i + ',' + Math.floor(u / B) + ',' + Math.floor(z / B)); };
@@ -2518,6 +2519,7 @@
       if (Math.abs(u) > COL.LAND_HW - 215 || z > COL.L - 12) continue;
       const d = COL.waterSdf(0, u, z);
       if (d < 12 || d > 125) continue;
+      if (COL.minoReserved && COL.minoReserved(u, z)) continue;           // テトトリ屋さんの空き地（js/mino.js）
       const th = COL.landTheta(0, u), y = COL.groundH(th, z);
       if (d < 60) {
         if (v > 0.16 || pierList().some(function (p) { return Math.abs(u - p.u) < 7; })) continue;
@@ -2680,15 +2682,19 @@
       _swap.push(o, o.material);
       o.material = o.material.userData.depth || (o.material.userData.leafy ? leafDepth : depthMat);
     });
-    rendererRef.setRenderTarget(shadowRT);
-    rendererRef.setClearColor(0xffffff, 1);
-    rendererRef.clear();
-    rendererRef.render(sceneRef, shadowCam);
-    rendererRef.setRenderTarget(null);
-    rendererRef.setClearColor(_clear, alpha);
-    for (let k = 0; k < _swap.length; k += 2) _swap[k].material = _swap[k + 1];
-    sceneRef.background = bg;
-    for (let k = 0; k < hidden.length; k++) hidden[k].visible = true;
+    // 撮っている途中で何かあっても、材料・背景・隠した物は必ず元に戻す（戻らないと、木などが影用の色のまま映る）
+    try {
+      rendererRef.setRenderTarget(shadowRT);
+      rendererRef.setClearColor(0xffffff, 1);
+      rendererRef.clear();
+      rendererRef.render(sceneRef, shadowCam);
+    } finally {
+      rendererRef.setRenderTarget(null);
+      rendererRef.setClearColor(_clear, alpha);
+      for (let k = 0; k < _swap.length; k += 2) _swap[k].material = _swap[k + 1];
+      sceneRef.background = bg;
+      for (let k = 0; k < hidden.length; k++) hidden[k].visible = true;
+    }
     U.shadowOn.value = 1;
   }
 

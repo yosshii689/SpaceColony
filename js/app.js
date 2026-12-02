@@ -55,6 +55,7 @@ function appMain() {
   COL.buildSpace(scene);
   COL.buildMansion(scene);
   COL.buildHotel(scene);
+  if (COL.buildMino) COL.buildMino(scene);  // 浜のテトトリ屋さん（落ちものパズル。js/mino.js）
   COL.buildStarship(scene);              // 宇宙船アクアリス号（js/starship.js）
 
   // ---- 画質の設定（タイトル画面で選ぶ。localStorage に覚える） ----
@@ -361,7 +362,7 @@ function appMain() {
     if (!locked()) renderer.domElement.requestPointerLock();
   });
   document.addEventListener('pointerlockchange', function () {
-    $('start').style.display = (locked() || COL.mapOpen() || COL.shipMenuOpen() || (COL.tvPanelOpen && COL.tvPanelOpen()) || $('title').style.display !== 'none') ? 'none' : '';
+    $('start').style.display = (locked() || COL.mapOpen() || COL.shipMenuOpen() || (COL.tvPanelOpen && COL.tvPanelOpen()) || (COL.minoMenuOpen && COL.minoMenuOpen()) || $('title').style.display !== 'none') ? 'none' : '';
     if ($('start').style.display === '') {
       showSaved();
       $('moneyIn').value = String(Math.round(COL.save.money)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
@@ -518,6 +519,8 @@ function appMain() {
     const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
     last = now;
     const inp = readInput();
+    // テトトリ屋さんの盤を「まわりから見る」間は、足を止める（マウスはカメラを回すのに使う）
+    if (COL.minoFreeze && COL.minoFreeze()) { inp.f = inp.s = inp.ud = 0; inp.jump = inp.run = false; }
     const aboard = !!COL.aboard;
     let shipRes = null;
     if (aboard) shipRes = COL.shipStep(player, inp, dt, usePressed, skipPressed, callPressed);
@@ -547,9 +550,10 @@ function appMain() {
     const free = !aboard && !vh.used && !busy && !pt && !sp.used && !sp.text && !ss.used && !ss.text;
     const ht = aboard ? none : COL.updateHotel(dt, player, usePressed && free, skipPressed && free);
     const mn = aboard ? none : COL.updateMansion(dt, player, usePressed && free && !ht.used, skipPressed && free && !ht.used);
+    const mo = aboard || !COL.updateMino ? none : COL.updateMino(dt, player, usePressed && free && !ht.used && !mn.used);
     COL.updateToast(dt);
     // 案内: 当てはまる物の順に、最初の1つ。fade（テレビを見ている間の案内）は、視点を動かさないでいると消す
-    const pr = (aboard ? [shipRes] : [vh, { text: busy ? '' : pt }, sp, ss, ht, mn]).find(function (r) { return r.text; }) || none;
+    const pr = (aboard ? [shipRes] : [vh, { text: busy ? '' : pt }, sp, ss, ht, mn, mo]).find(function (r) { return r.text; }) || none;
     if (pr.text !== promptText || inp.yaw || inp.pitch || inp.f || inp.s || inp.ud || inp.jump) promptMoved = now;
     promptText = pr.text;
     $('prompt').textContent = pr.text;
@@ -563,6 +567,7 @@ function appMain() {
     COL.updateEnv(dt, keys.KeyT ? (aboard ? COL.shipTimeScale() : 90) : 1);   // T を押している間は時刻を早送り（宇宙船の中はずっと速い）
     if (COL.clock < clock0) { COL.save.day++; COL.storeSave(); }     // 0時をまたいだら日付を進める
     updateCamera();
+    if (COL.minoCamera) COL.minoCamera(camera, dt);       // テトトリ屋さん: まわりから見るときのカメラと、画面の揺れ（js/mino.js）
     COL.updateTV(player, camera);                       // テレビの音・空中の画面の動き・重ねて映す動画の位置（js/tv.js。ワープ先の船の中でも）
     if (!away) {
       COL.updateLife(dt, player);
