@@ -20,7 +20,7 @@
   const DOCK_Y = [-Math.cos(DOCK_TH), -Math.sin(DOCK_TH), 0], DOCK_Zv = [0, 0, -1], DOCK_X = V.cross(DOCK_Y, DOCK_Zv);
   const AXIS_P = [0, 0, DOCK_Z], OUT_P = [0, 0, -1900], ARRIVE_P = [0, 0, -2700];
   const BOARD_L = [0, SK.SYC, SK.Z_STERN - 8];   // 乗り場（船の座標。ガラスの球のすぐ後ろ）
-  const HANGAR_L = [0, 6, SK.Z_BOW + 70];       // 採掘艇の出入り口（船の座標。船首の前。追いかけるカメラが船の中に入らない距離）
+  const HANGAR_L = [0, 6, SK.Z_BOW + 90];       // 大型重採掘艦の出入り口（船の座標。船首の前。追いかけるカメラが船の中に入らない距離）
   const qFrom = function (X, Y, Z) {
     const m = new THREE.Matrix4().makeBasis(new THREE.Vector3(X[0], X[1], X[2]), new THREE.Vector3(Y[0], Y[1], Y[2]), new THREE.Vector3(Z[0], Z[1], Z[2]));
     return new THREE.Quaternion().setFromRotationMatrix(m);
@@ -256,7 +256,7 @@
       vertexShader: 'varying vec3 vN, vV; varying float vZ; void main() { vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); vZ = position.z; gl_Position = projectionMatrix * mv; }',
       fragmentShader: 'uniform float heat, time; varying vec3 vN, vV; varying float vZ; void main() { float f = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 1.5); float front = smoothstep(-0.7, 0.95, vZ); float fl = 0.7 + 0.3 * sin(time * 43.0 + vZ * 11.0 + vN.x * 7.0); vec3 c = mix(vec3(1.0, 0.28, 0.05), vec3(1.0, 0.85, 0.55), front * front) * (f * 1.3 + front * 0.25) * front * fl * heat * 1.7; gl_FragColor = vec4(c, 1.0); }',
       transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, side: THREE.DoubleSide }));
-    heatFX.scale.set(6.4, 4.4, 12.5); heatFX.position.set(0, 1.4, 2.6); heatFX.renderOrder = 13; heatFX.visible = false;
+    heatFX.scale.set(18.5, 9.0, 24.0); heatFX.position.set(0, 3.2, 4.0); heatFX.renderOrder = 13; heatFX.visible = false;
     SS.craft.add(heatFX);
   };
   let heatFX = null;
@@ -447,10 +447,10 @@
       return 'E: 星図を開く（行き先を選んでワープ）';
     }
     if (s.id === 'craft') {
-      if (S.region === 0) return '採掘艇: コロニーのそばでは使えません（ワープした先の宙域で出撃します）';
-      if (busy) return '採掘艇: 移動中は出撃できません';
+      if (S.region === 0) return '大型重採掘艦: コロニーのそばでは使えません（ワープした先の宙域で出撃します）';
+      if (busy) return '大型重採掘艦: 移動中は出撃できません';
       if (use) launchCraft();
-      return 'E: 採掘艇で出撃する（惑星へも降りられます。1回に ' + ECON.CRAFT_HOLD + ' 個まで。母船の貨物室 ' + COL.holdCount(S.hold) + ' / ' + ECON.SHIP_HOLD + '）';
+      return 'E: 大型重採掘艦で出撃する（惑星へも降りられます。1回に ' + ECON.CRAFT_HOLD + ' 個まで・3連採掘レーザー／4門連装プラズマ砲・母船の貨物室 ' + COL.holdCount(S.hold) + ' / ' + ECON.SHIP_HOLD + '）';
     }
     if (s.id === 'jelly') {
       if (sv.jelly) return '光るレアクラゲが海を泳いでいます（夜はとくにきれいです）';
@@ -626,7 +626,7 @@
     S.vel = [0, 0, 0]; S.hyaw = 0; S.hpitch = 0; S.docked = false;
     const R = ECON.REGIONS[k];
     COL.toast(k === 0 ? 'コロニーのそばに着きました。自動でドックへ入港します'
-                      : R.name + 'に着きました\n2階の格納庫から採掘艇で出撃できます' + (R.enemies ? '\n⚠ 宇宙人の船がいます。気をつけて' : ''), 6);
+                      : R.name + 'に着きました\n1階の格納庫から大型重採掘艦で出撃できます' + (R.enemies ? '\n⚠ 宇宙人の船がいます。気をつけて' : ''), 6);
     recordShip(); COL.storeSave();
   }
   function sellHold() {
@@ -675,10 +675,20 @@
     return nearHome ? 'Q: 入港（自動でドックへ）　／　E: 席を立つ' : 'E: 席を立つ　／　行き先は 2階の星図で選べます';
   }
 
-  // ================= 採掘艇（惑星へ降りる船でもある） =================
-  //  飛び方は No Man's Sky と同じ（js/planet_fly.js）。宙域の惑星へ飛んでいって着陸し、降りて歩ける
+  // ================= 大型重採掘艦（惑星へ降りる船でもある） =================
+  //  飛び方は No Man's Sky と同じ（js/planet_fly.js）。3連収束採掘レーザー・4門連装プラズマ機関砲・自動回復シールド 200・高速パルスエンジン
+  const CRAFT_MAX_SHIELD = 200;
+  function craftLocalToW(C, a) {
+    const x = V.cross(C.u, C.f);
+    return [
+      C.pos[0] + x[0] * a[0] + C.u[0] * a[1] + C.f[0] * a[2],
+      C.pos[1] + x[1] * a[0] + C.u[1] * a[1] + C.f[1] * a[2],
+      C.pos[2] + x[2] * a[0] + C.u[2] * a[1] + C.f[2] * a[2],
+    ];
+  }
   function newCraft() {
-    const C = { pos: toW(HANGAR_L), vel: dirW([0, 0, 40]), cargo: {}, shield: 100, mineT: 0, target: null, cool: 0, t: 0, dead: 0, gun: 1 };
+    const C = { pos: toW(HANGAR_L), vel: dirW([0, 0, 75]), cargo: {}, shield: CRAFT_MAX_SHIELD, maxShield: CRAFT_MAX_SHIELD, shieldDelay: 0,
+                mineT: 0, target: null, cool: 0, t: 0, dead: 0, gun: 1, firingMine: false };
     PF.init(C, dirW([0, 0, 1]), dirW([0, 1, 0]));
     return C;
   }
@@ -689,14 +699,16 @@
       SS.craft.visible = true;
       hudEl.style.display = 'block';
       const pl = PLN.active() ? PLN.list.map(function (x) { return x.name; }).join('・') : '';
-      COL.toast('採掘艇で出撃しました\nマウス 向き ／ W 加速 ／ S 減速 ／ A D ロール ／ Shift ブースト ／ Space パルスエンジン\n' +
-                '隕石に機首を向けて 左クリック長押し（または F）で採掘 ／ 右クリック（または G）で機関砲\n' +
+      COL.toast('大型重採掘艦で出撃しました\nマウス 向き ／ W 加速 ／ S 減速 ／ A D ロール ／ Shift ブースト ／ Space 高速パルスエンジン\n' +
+                '隕石に機首を向けて 左クリック長押し（または F）で3連採掘レーザー ／ 右クリック（または G）で連装プラズマ砲\n' +
                 (pl ? 'この宙域の惑星（' + pl + '）へ降りられます。地面の近くで E を押すと着陸\n' : '') + '母船の船首の前の ◇ で E を押すと着艦', 9);
     }, 300);
   }
   function endCraft(lostMsg) {
     const C = S.craft;
-    SS.craft.visible = false; SS.beam.visible = SS.spark.visible = false;
+    SS.craft.visible = false;
+    if (SS.setBeams) SS.setBeams(false); else SS.beam.visible = SS.spark.visible = false;
+    if (SS.setCraftFx) SS.setCraftFx(0, 0, false);
     if (heatFX) heatFX.visible = false;
     hudEl.style.display = 'none';
     hideMarks();
@@ -716,11 +728,23 @@
     COL.toast(lines.join('\n'), 8);
   }
   function landCraft() { COL.fadeThen(function () { endCraft(null); }, 300); }
-  // 採掘艇の模型を、いまの位置と向きに置く
+  // 大型重採掘艦の模型と推進炎・発光演出を、いまの位置と状態に合わせる
   function placeCraft(C) {
     const f = C.f, u = C.u, Xc = V.cross(u, f), p = C.pos;
     SS.craft.matrix.set(Xc[0], u[0], f[0], p[0], Xc[1], u[1], f[1], p[1], Xc[2], u[2], f[2], p[2], 0, 0, 0, 1);
     SS.craft.matrixWorldNeedsUpdate = true;
+    if (SS.setCraftFx) {
+      let thrust = 0;
+      if (C.state === 'takeoff') thrust = 1.25;
+      else if (C.state === 'land') thrust = 0.55;
+      else if (C.state === 'fly') {
+        if (C.pulse >= 1) thrust = 2.6;
+        else if (C.pulse > 0) thrust = 1.4;
+        else if (C.boost) thrust = 1.85;
+        else thrust = clamp(0.22 + C.speed / 360, 0.22, 1.15);
+      }
+      SS.setCraftFx(thrust, C.firingMine ? 1.0 : 0.0, C.state !== 'landed');
+    }
     if (heatFX) {
       heatFX.visible = C.heat > 0.02;
       heatFX.material.uniforms.heat.value = Math.min(1, C.heat);
@@ -733,7 +757,8 @@
     S.foot = PF.makeFoot(C);
     S.foot.ship = C;
     S.mode = 'foot';
-    SS.beam.visible = SS.spark.visible = false;
+    if (SS.setBeams) SS.setBeams(false); else SS.beam.visible = SS.spark.visible = false;
+    if (SS.setCraftFx) SS.setCraftFx(0, 0, false);
     hideMarks();
     const pl = C.frame, T = pl.T;
     if (!COL.save.planetsVisited) COL.save.planetsVisited = {};
@@ -748,13 +773,13 @@
     hideMarks();
     COL.toast('船に乗りました\nW 長押し（または Space）で離陸', 3);
   }
-  const nearHangar = function (C) { return V.len(V.sub(C.pos, toW(HANGAR_L))) < 70 && C.t > 2; };
+  const nearHangar = function (C) { return V.len(V.sub(C.pos, toW(HANGAR_L))) < 95 && C.t > 2; };
   function craftStep(inp, dt, use) {
     const C = S.craft;
     C.t += dt;
     if (C.dead) {
       C.dead += dt;
-      if (C.dead > 1.6 && C.dead < 100) { C.dead = 100; COL.fadeThen(function () { endCraft('採掘艇が大破しました…\n自動で母船に回収されました（積み荷は失われました）'); }, 400); }
+      if (C.dead > 1.6 && C.dead < 100) { C.dead = 100; COL.fadeThen(function () { endCraft('大型重採掘艦が大破しました…\n自動で母船に回収されました（積み荷は失われました）'); }, 400); }
       return '';
     }
     const atHangar = nearHangar(C);
@@ -762,28 +787,28 @@
     const fl = PF.step(C, inp, dt, use && !atHangar);
     if (fl.act === 'exit') { exitCraft(); return ''; }
     const flying = C.state === 'fly';
-    // 隕石・残骸・母船にはめり込まない（宙域の座標で。惑星のそばには無い）
+    // 隕石・残骸・母船にはめり込まない（大型船体に合わせて余裕 18m）
     if (!C.frame) {
       const obs = SS.rocks.concat(SS.wrecks || []);
       for (let k = 0; k < obs.length; k++) {
-        const a = obs[k], d = V.sub(C.pos, a.pos), l = V.len(d), lim = a.rad * (a.left === undefined || a.left > 0 ? 1.05 : 0.7) + 10;
-        if (l < lim && l > 1e-3) { const n = V.mul(d, 1 / l), vn = V.dot(C.vel, n); C.pos = V.add(a.pos, V.mul(n, lim)); if (vn < 0) C.vel = V.sub(C.vel, V.mul(n, vn)); if (C.pulse > 0) { C.pulse = 0; C.speed = Math.min(C.speed, 300); } }
+        const a = obs[k], d = V.sub(C.pos, a.pos), l = V.len(d), lim = a.rad * (a.left === undefined || a.left > 0 ? 1.05 : 0.7) + 18;
+        if (l < lim && l > 1e-3) { const n = V.mul(d, 1 / l), vn = V.dot(C.vel, n); C.pos = V.add(a.pos, V.mul(n, lim)); if (vn < 0) C.vel = V.sub(C.vel, V.mul(n, vn)); if (C.pulse > 0) { C.pulse = 0; C.speed = Math.min(C.speed, 400); } }
       }
       const lp = toL(C.pos);
-      if (hullPush(lp, 10)) { C.pos = toW(lp); C.vel = V.mul(C.vel, 0.5); C.speed *= 0.5; if (C.pulse > 0) C.pulse = 0; }
+      if (hullPush(lp, 18)) { C.pos = toW(lp); C.vel = V.mul(C.vel, 0.5); C.speed *= 0.5; if (C.pulse > 0) C.pulse = 0; }
       const lim = PLN.active() ? 3.0e6 : 9000;
       if (V.len(C.pos) > lim) { C.pos = V.mul(V.norm(C.pos), lim); if (C.pulse > 0) C.pulse = 0; }
       C.lp = C.pos.slice(); C.lv = C.vel.slice();
     }
     const b = { f: C.f, u: C.u, r: C.r };
-    // ねらう隕石
+    // ねらう隕石（射程 300m・広角自動ロックオン）
     let best = null, bestA = 1e9;
     if (flying && !C.frame) SS.rocks.forEach(function (a) {
       if (a.left <= 0) return;
       const d = V.sub(a.pos, C.pos), dist = V.len(d);
-      if (dist - a.rad > 170) return;
+      if (dist - a.rad > 300) return;
       const ang = Math.acos(clamp(V.dot(d, b.f) / dist, -1, 1));
-      if (ang < Math.atan2(a.rad, dist) + 0.22 && ang < bestA) { best = a; bestA = ang; }
+      if (ang < Math.atan2(a.rad, dist) + 0.30 && ang < bestA) { best = a; bestA = ang; }
     });
     C.target = best;
     const R = ECON.REGIONS[S.region];
@@ -794,13 +819,13 @@
       const o = best.rare ? R.rare : R.ores[best.ore];
       const full = !best.rare && COL.holdCount(C.cargo) >= ECON.CRAFT_HOLD;
       if (full) note = '積み荷がいっぱいです。母船（◇）へ戻って着艦しましょう';
-      else if (!mining) note = (best.rare ? '★ ' : '') + o.name + '（1個 ' + COL.fmtCr(o.value) + '）残り ' + best.left + ' 個　／　左クリック長押し（または F）で採掘（採掘中は自動で止まります）';
+      else if (!mining) note = (best.rare ? '★ ' : '') + o.name + '（1個 ' + COL.fmtCr(o.value) + '）残り ' + best.left + ' 個　／　左クリック長押し（または F）で3連高速採掘';
       else {
         firing = true;
-        const need = best.rare ? 4 : 1.2;
+        const need = best.rare ? 2.0 : 0.65;
         C.mineT += dt;
         const q = Math.min(10, Math.floor(C.mineT / need * 10));
-        note = (best.rare ? '★ ' : '') + o.name + ' を採掘中 ' + '■'.repeat(q) + '□'.repeat(10 - q);
+        note = (best.rare ? '★ ' : '') + o.name + ' を高速採掘中 ' + '■'.repeat(q) + '□'.repeat(10 - q);
         if (C.mineT >= need) {
           C.mineT = 0; best.left--;
           C.cargo[o.id] = (C.cargo[o.id] | 0) + 1;
@@ -809,27 +834,36 @@
         }
       }
     }
+    C.firingMine = firing;
     if (!firing) C.mineT = 0;
-    // 機関砲
+    // 両翼4門の連装重プラズマ機関砲（左右同時斉射＋軽量オートリード収束）
     C.cool -= dt;
     const shoot = flying && (mouseR || keyG || (mouseL && !best && document.pointerLockElement));
     if (shoot && C.cool <= 0) {
-      C.cool = 0.14; C.gun = -C.gun;
-      SS.fire(V.add(V.add(C.pos, V.mul(b.r, C.gun * 7.3)), V.mul(b.f, 2)), b.f, true);
+      C.cool = 0.11; C.gun = -C.gun;
+      const A = SK.CRAFT_ANCHORS;
+      const mL = craftLocalToW(C, C.gun > 0 ? A.gunL1 : A.gunL2);
+      const mR = craftLocalToW(C, C.gun > 0 ? A.gunR1 : A.gunR2);
+      // 照準付近（6.5°以内・2600m以内）に敵がいれば予測位置へ収束、無ければ前方 900m へ収束
+      let aimPt = V.add(C.pos, V.mul(b.f, 900)), bestEA = 0.115;
+      SS.enemies.forEach(function (e) {
+        if (!e.alive) return;
+        const d = V.sub(e.pos, C.pos), dist = V.len(d);
+        if (dist > 2600 || dist < 10) return;
+        const ang = Math.acos(clamp(V.dot(d, b.f) / dist, -1, 1));
+        if (ang < bestEA) { bestEA = ang; aimPt = V.add(e.pos, V.mul(e.vel, dist / 1600 * 0.85)); }
+      });
+      SS.fire(mL, V.norm(V.sub(aimPt, mL)), true, 1600, 1);
+      SS.fire(mR, V.norm(V.sub(aimPt, mR)), true, 1600, 1);
       if (COL.sfx) COL.sfx('laser', 0);
     }
-    // 採掘の光線
-    SS.beam.visible = SS.spark.visible = firing;
+    // 3連収束採掘プラズマレーザー（左右プロング先端＋中央ドリル砲）
     if (firing) {
-      const from = V.add(V.add(C.pos, V.mul(b.f, 7.2)), V.mul(b.u, 0.35));
-      const to = V.add(best.pos, V.mul(V.norm(V.sub(from, best.pos)), best.rad * 0.92));
-      const d = V.sub(to, from), len = V.len(d), y = V.mul(d, 1 / len);
-      let x = V.cross(y, [0, 1, 0]); if (V.len(x) < 1e-3) x = [1, 0, 0]; x = V.norm(x);
-      const z = V.cross(x, y), w = 0.5 + 0.25 * Math.sin(C.t * 40);
-      SS.beam.matrix.set(x[0] * w, y[0] * len, z[0] * w, from[0], x[1] * w, y[1] * len, z[1] * w, from[1], x[2] * w, y[2] * len, z[2] * w, from[2], 0, 0, 0, 1);
-      SS.beam.matrixWorldNeedsUpdate = true;
-      SS.spark.position.set(to[0], to[1], to[2]); SS.spark.scale.setScalar(2.2 + 1.2 * Math.sin(C.t * 31));
-    }
+      const A = SK.CRAFT_ANCHORS;
+      const fL = craftLocalToW(C, A.beamL), fR = craftLocalToW(C, A.beamR), fC = craftLocalToW(C, A.beamC);
+      const to = V.add(best.pos, V.mul(V.norm(V.sub(fC, best.pos)), best.rad * 0.92));
+      SS.setBeams(true, [fL, fR, fC], to, C.t);
+    } else if (SS.setBeams) SS.setBeams(false);
     placeCraft(C);
     // 着艦
     if (atHangar && flying) {
@@ -837,7 +871,7 @@
       return 'E: 着艦する（採掘物を母船の貨物室へ）';
     }
     if (fl.text) return fl.text;
-    return note || (!C.frame && COL.holdCount(C.cargo) === 0 && !PLN.active() ? '隕石に近づいて機首を向けると採掘できます' : '');
+    return note || (!C.frame && COL.holdCount(C.cargo) === 0 && !PLN.active() ? '隕石に近づいて機首を向けると3連採掘レーザーで掘れます' : '');
   }
   // 惑星の上を歩いているとき
   function footStep(inp, dt, use, call) {
@@ -850,13 +884,13 @@
     placeCraft(C);
     const d = C.frame === Fo.pl ? V.len(V.sub(C.lp, Fo.p)) : 1e9;
     if (Fo.hot > 0) return '溶岩は熱すぎて近づけません';
-    if (d < 10 && C.state === 'landed') {
+    if (d < 25 && C.state === 'landed') {
       if (use) { boardCraft(); return ''; }
-      return 'E: 船に乗る';
+      return 'E: 大型重採掘艦に乗る';
     }
     if (call) {
       if (C.state === 'land') return '船が向かっています…';
-      if (d < 60) return '船はすぐそばにあります';
+      if (d < 75) return '船はすぐそばにあります';
       const why = PF.summon(C, Fo);
       COL.toast(why || '船を呼びました。目の前に着陸します', 3);
       return '';
@@ -892,8 +926,16 @@
       const res = SS.update(dt, S.t, C ? { pos: C.pos, vel: C.vel } : null);
       if (C && res.dmg) {
         C.shield -= res.dmg;
+        C.shieldDelay = 3.5;
         if (COL.sfx) COL.sfx('hurt', 0);
-        if (C.shield <= 0) { C.shield = 0; C.dead = 0.001; SS.boom(C.pos, 30); SS.craft.visible = false; SS.beam.visible = SS.spark.visible = false; }
+        if (C.shield <= 0) {
+          C.shield = 0; C.dead = 0.001; SS.boom(C.pos, 55); SS.craft.visible = false;
+          if (SS.setBeams) SS.setBeams(false); else SS.beam.visible = SS.spark.visible = false;
+          if (SS.setCraftFx) SS.setCraftFx(0, 0, false);
+        }
+      } else if (C && C.shield < C.maxShield) {
+        C.shieldDelay = Math.max(0, (C.shieldDelay || 0) - dt);
+        if (C.shieldDelay <= 0) C.shield = Math.min(C.maxShield, C.shield + 14 * dt);
       }
       if (res.kills) {
         const R = ECON.REGIONS[S.region], b = (R.bounty || 0) * res.kills;
@@ -924,14 +966,15 @@
     } else if (S.mode === 'craft' && S.craft) {
       const C = S.craft, R = ECON.REGIONS[S.region], parts = [];
       for (const id in C.cargo) if (C.cargo[id] > 0) parts.push(ECON.ITEMS[id].name + ' ' + C.cargo[id]);
-      const sh = Math.max(0, Math.round(C.shield));
-      hudEl.textContent = '採掘艇　' + R.name + '\n' +
+      const sh = Math.max(0, Math.round(C.shield)), maxSh = C.maxShield || CRAFT_MAX_SHIELD;
+      const shBars = Math.ceil(sh / maxSh * 10), regen = sh < maxSh && (C.shieldDelay || 0) <= 0 ? ' ⚡回復中' : '';
+      hudEl.textContent = '大型重採掘艦　' + R.name + '\n' +
         PF.hudLines(C).join('\n') + '\n' +
-        'シールド ' + '■'.repeat(Math.ceil(sh / 10)) + '□'.repeat(10 - Math.ceil(sh / 10)) + ' ' + sh + '%\n' +
+        'シールド ' + '■'.repeat(shBars) + '□'.repeat(10 - shBars) + ' ' + sh + ' / ' + maxSh + regen + '\n' +
         '積み荷　 ' + COL.holdCount(C.cargo) + ' / ' + ECON.CRAFT_HOLD + (parts.length ? '（' + parts.join('・') + '）' : '') + '\n' +
         '売値の見込み ' + COL.fmtCr(COL.holdValue(C.cargo)) + '\n' +
         (C.frame ? '' : 'レア反応 ' + (SS.rare ? 'あり（◆ の方向）' : 'なし') + (R.enemies ? '　敵 ' + SS.enemiesLeft() + ' 機' : '') + '\n') +
-        PF.helpText(C) + '\n左クリック長押し・F 採掘 ／ 右クリック・G 機関砲';
+        PF.helpText(C) + '\n左クリック長押し・F 3連採掘レーザー ／ 右クリック・G 連装プラズマ砲';
     } else if (S.mode === 'foot' && S.foot) {
       const Fo = S.foot, pl = Fo.pl, T = pl.T, C = S.craft, fuel = Math.round(Fo.fuel * 10);
       const alt = V.len(Fo.p) - pl.R - (pl.sea || 0);
@@ -990,9 +1033,9 @@
       camera.position.set(cp[0], cp[1], cp[2]); camera.up.set(Y[0], Y[1], Y[2]); camera.lookAt(tg[0], tg[1], tg[2]);
       near = 2;
     } else if (S.mode === 'craft' && S.craft) {
-      // 後ろ上から追いかける。惑星のそばでは惑星の座標で決めて、地面の下に入らないようにする
+      // 大型重採掘艦の後ろ上からダイナミックに追いかける（翼幅 34m と4基エンジン推進炎が映える距離）
       const C = S.craft, pl = C.frame;
-      let cp = V.add(V.add(C.lp, V.mul(C.lf, -46)), V.mul(C.lu, 13)), tg = V.add(V.add(C.lp, V.mul(C.lf, 60)), V.mul(C.lu, 4)), up = C.lu;
+      let cp = V.add(V.add(C.lp, V.mul(C.lf, -66)), V.mul(C.lu, 18.5)), tg = V.add(V.add(C.lp, V.mul(C.lf, 80)), V.mul(C.lu, 5)), up = C.lu;
       if (pl) {
         const cr = V.len(cp), cd = V.mul(cp, 1 / cr), g = PLN.floorR(pl, cd) + 2.5;
         if (cr < g) cp = V.mul(cd, g);
@@ -1041,7 +1084,7 @@
       for (; n < marks.enemy.length; n++) marks.enemy[n].style.display = 'none';
     } else if (S.mode === 'foot' && S.foot && S.craft) {
       const Fo = S.foot, C = S.craft, d = V.len(V.sub(C.lp, Fo.p));
-      if (d > 25) mark(marks.craft, V.add(C.pos, V.mul(C.u, 3)), '▽ 船 ' + PF.km(d), camera); else marks.craft.style.display = 'none';
+      if (d > 38) mark(marks.craft, V.add(C.pos, V.mul(C.u, 8)), '▽ 大型重採掘艦 ' + PF.km(d), camera); else marks.craft.style.display = 'none';
     } else if (COL.aboard) hideMarks();
   };
   // 描く前に毎フレーム呼ぶ（乗っていなくても）: 照明・水・生き物・ワープの光
@@ -1096,6 +1139,8 @@
     S.hold = sv.shipHold || {}; sv.shipHold = S.hold;
     SK.setJelly(sv.jelly); SK.setWarpHolo(sv.warpOwned);
     S.auto = null; S.craft = null; S.foot = null; S.mode = 'walk'; S.warpK = 0; SS.craft.visible = false; if (heatFX) heatFX.visible = false;
+    if (SS.setBeams) SS.setBeams(false);
+    if (SS.setCraftFx) SS.setCraftFx(0, 0, false);
     const a = sv.shipAt;
     if (!a || !sv.shipOwned) {
       COL.aboard = false; S.region = 0; S.docked = true; SS.enter(0, 0); placeIn(mainScene); setPose(DOCK_P, Q_DOCK);

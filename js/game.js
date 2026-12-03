@@ -57,7 +57,7 @@
     { lines: 22, every: 0.13, reward: 600000 },
     { lines: 25, every: 0.09, reward: 1000000 },
   ];
-  ECON.CRAFT_HOLD = 10;          // 採掘艇に1回で積める数（レアは数えない）
+  ECON.CRAFT_HOLD = 20;          // 大型重採掘艦に1回で積める数（レアは数えない）
   ECON.SHIP_HOLD = 30;           // 母船の貨物室に入る数（レアは数えない）
   // enemies: 現れる宇宙人の船の数, hp: 敵1機を落とすのに要る命中数, dmg: 敵の弾1発で減るシールド, bounty: 1機落とした報酬
   ECON.REGIONS = [

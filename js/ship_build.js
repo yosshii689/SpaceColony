@@ -1630,22 +1630,45 @@ ${lampGL}
     for (let k = 0; k < 3; k++) lounger(mb, 1, -26 - k * 2.4, y, 132, 0);
     planter(mb, 1, -52, y, 160, 1.2, 4.5);
     planter(mb, 1, -24, y, 164, 1.0, 0);
-    // ---- 格納庫: 床の線、発進口の枠（船首）、積み荷、操作盤、採掘艇（機首は船首の方） ----
-    mb.box(0, y + 0.02, 205, 16, 0.04, 22, [0.95, 0.75, 0.12], 0);
-    mb.box(0, y + 0.03, 205, 15.2, 0.04, 21.2, [0.24, 0.26, 0.29], 6);
-    for (let z = 180; z <= 226; z += 6) mb.box(0, y + 0.04, z, 0.4, 0.04, 2.5, [0.95, 0.75, 0.12], 2);
-    mb.box(0, CE1 - 0.6, Z1_END - 0.3, 24, 0.5, 0.3, [1.0, 0.55, 0.15], 2);
-    for (let sd = -1; sd <= 1; sd += 2) mb.box(sd * 12, y + 3.7, Z1_END - 0.3, 0.5, 7.4, 0.3, [1.0, 0.55, 0.15], 2);
-    for (let k = 0; k < 8; k++) {
-      const sd = k % 2 ? 1 : -1, z = 180 + Math.floor(k / 2) * 6, n = 1 + (k * 7) % 3;
-      for (let q = 0; q < n; q++) sbox(mb, 1, sd * (26 + (k % 3) * 3), y + q * 2.2, z, 3.4, 2.2, 3.4, q % 2 ? [0.55, 0.40, 0.20] : [0.25, 0.42, 0.55], 0);
+    // ---- 格納庫: 大型発進パッド、拡幅された船首発進口、積み荷、双対操作盤、大型重採掘艦（機首は船首の方） ----
+    mb.box(0, y + 0.015, 205, 38.4, 0.03, 40.4, [0.95, 0.72, 0.14], 0);
+    mb.box(0, y + 0.032, 205, 36.8, 0.03, 38.8, [0.18, 0.20, 0.24], 6);
+    for (let sd = -1; sd <= 1; sd += 2) {
+      // 発進パッド両脇の光るシアン誘導ライン＆格納庫スタンション灯
+      mb.box(sd * 18.0, y + 0.05, 205, 0.28, 0.03, 37.6, [0.28, 0.90, 1.0], 2);
+      mb.box(sd * 11.2, y + 0.048, 205, 0.18, 0.02, 34.0, [0.95, 0.72, 0.14], 0);
+      [186, 204, 222].forEach(function (pz) {
+        sbox(mb, 1, sd * 21.8, y, pz, 0.7, 3.2, 0.7, [0.22, 0.24, 0.28], 6);
+        mb.box(sd * 21.42, y + 1.8, pz, 0.12, 2.2, 0.26, [0.28, 0.90, 1.0], 2);
+      });
     }
-    sbox(mb, 1, 14, y, 182, 3, 1.1, 1.2, [0.4, 0.42, 0.46], 6);
-    mb.box(14, y + 1.3, 181.6, 2.8, 0.9, 0.08, [0.3, 0.9, 1.0], 8);
-    SK.craftParts(mb, mat(0, y + 0.3, 205, 0, 0, 0), 3);
-    solid(1, -8, 8, y, y + 3.5, 197, 213);
-    spot('craft', 1, 0, y, 189, 4.5);
-    SK.CRAFT_STAND = [0, y + 0.02, 189];
+    for (let z = 178; z <= 228; z += 5) mb.box(0, y + 0.05, z, 0.55, 0.03, 2.6, [1.0, 0.74, 0.18], 2);
+    // 船首の大型発進口フレーム（幅 36.4m・高さ 7.4m に拡幅。大型重採掘艦の翼幅 34m が余裕で通る）
+    mb.box(0, CE1 - 0.5, Z1_END - 0.3, 36.8, 0.55, 0.4, [1.0, 0.56, 0.14], 2);
+    for (let sd = -1; sd <= 1; sd += 2) {
+      mb.box(sd * 18.2, y + 3.75, Z1_END - 0.3, 0.55, 7.5, 0.4, [1.0, 0.56, 0.14], 2);
+      mb.box(sd * 17.5, y + 3.75, Z1_END - 0.26, 0.16, 7.1, 0.24, [0.28, 0.90, 1.0], 2);
+    }
+    for (let k = -3; k <= 3; k++) mb.box(k * 4.8, y + 3.75, Z1_END - 0.12, 0.32, 7.2, 0.2, [0.16, 0.18, 0.22], 6);
+    // 積み荷コンテナ（大型翼の邪魔にならないよう両壁ぎわ x = ±33..41 へ配置）
+    for (let k = 0; k < 8; k++) {
+      const sd = k % 2 ? 1 : -1, z = 178 + Math.floor(k / 2) * 6.5, n = 1 + (k * 7) % 3;
+      for (let q = 0; q < n; q++) sbox(mb, 1, sd * (33 + (k % 3) * 3.5), y + q * 2.2, z, 3.4, 2.2, 3.4, q % 2 ? [0.65, 0.42, 0.18] : [0.24, 0.44, 0.58], 0);
+    }
+    // 双対の格納庫管制コンソール（後部タラップの左右）
+    for (let sd = -1; sd <= 1; sd += 2) {
+      sbox(mb, 1, sd * 13.5, y, 179.5, 3.4, 1.15, 1.25, [0.26, 0.28, 0.33], 6);
+      mb.box(sd * 13.5, y + 1.38, 179.15, 3.1, 1.05, 0.08, [0.3, 0.9, 1.0], 8);
+      mb.box(sd * 13.5, y + 1.18, 179.5, 3.5, 0.06, 1.32, GOLD, 9);
+    }
+    // 大型重採掘艦の当たり判定（胴体・鉱石ポッド・高い外翼。外翼の下 y < 2.3m は歩いてくぐれる！）
+    solid(1, -5.2, 5.2, y, y + 6.6, 189.2, 223.8);
+    solid(1, -10.2, -4.8, y, y + 5.2, 194.2, 213.0);
+    solid(1, 4.8, 10.2, y, y + 5.2, 194.2, 213.0);
+    solid(1, -17.0, -10.0, y + 2.3, y + 5.6, 191.8, 212.2);
+    solid(1, 10.0, 17.0, y + 2.3, y + 5.6, 191.8, 212.2);
+    spot('craft', 1, 0, y, 184.5, 8.0);
+    SK.CRAFT_STAND = [0, y + 0.02, 182.5];
   }
 
   // ---- 2階: 吹き抜けを囲む回廊（ガラスの手すり）、展望ラウンジ、ダイニング、書斎と星図、ブリッジ ----
@@ -2257,26 +2280,119 @@ ${lampGL}
     ext.sph(0, bodyYB(Z_BOW - 1) , Z_BOW + 0.3, 0.8, 0.8, 0.8, [1, 1, 1], 2);
     ext.sph(0, SYC, Z_STERN - 0.4, 0.8, 0.8, 0.8, [1, 1, 1], 2);
   }
+  // ================= 大型重採掘艦（Blender 生成 js/craft_data.js） =================
+  const CRAFT_PAL = {
+    hull:       { c: [0.93, 0.95, 0.98], sty: 3,  id: 0, em: 0 },
+    armor:      { c: [0.22, 0.26, 0.33], sty: 6,  id: 1, em: 0 },
+    dark:       { c: [0.07, 0.08, 0.11], sty: 6,  id: 2, em: 0 },
+    accent:     { c: [0.96, 0.48, 0.09], sty: 3,  id: 3, em: 0 },
+    gold:       { c: [0.95, 0.74, 0.40], sty: 9,  id: 4, em: 0 },
+    chrome:     { c: [0.90, 0.92, 0.96], sty: 12, id: 5, em: 0 },
+    glass:      { c: [0.04, 0.15, 0.30], sty: 11, id: 6, em: 0 },
+    glow_cyan:  { c: [0.30, 0.94, 1.00], sty: 2,  id: 7, em: 1 },
+    glow_amber: { c: [1.00, 0.62, 0.14], sty: 2,  id: 8, em: 1 },
+    glow_red:   { c: [1.00, 0.14, 0.10], sty: 2,  id: 9, em: 1 },
+    glow_green: { c: [0.12, 1.00, 0.34], sty: 2,  id: 9, em: 1 },
+  };
+  const CRAFT_ANCHORS_DEF = {
+    beamL: [-3.25, 2.75, 18.85], beamR: [3.25, 2.75, 18.85], beamC: [0.0, 1.95, 17.55],
+    gunL1: [-13.55, 2.50, 7.20], gunL2: [-14.35, 2.50, 6.80], gunR1: [13.55, 2.50, 7.20], gunR2: [14.35, 2.50, 6.80],
+    engInL: [-3.15, 3.25, -16.85], engInR: [3.15, 3.25, -16.85], engOutL: [-9.65, 3.35, -14.70], engOutR: [9.65, 3.35, -14.70],
+  };
+  SK.CRAFT_ANCHORS = (window.COL_CRAFT_DATA && window.COL_CRAFT_DATA.a) || CRAFT_ANCHORS_DEF;
+  function decodeCraftBytes(s) {
+    if (typeof atob === 'function') {
+      const bin = atob(s), u = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+      return u.buffer;
+    }
+    const buf = Buffer.from(s, 'base64');
+    return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+  }
+  let craftRaw = null;
+  function getCraftRaw() {
+    if (craftRaw) return craftRaw;
+    const d = window.COL_CRAFT_DATA;
+    if (!d) return null;
+    const qp = new Int16Array(decodeCraftBytes(d.p)), qn = new Int8Array(decodeCraftBytes(d.n));
+    const n = qp.length / 3, P = new Float32Array(n * 3), N = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) {
+      P[i * 3 + k] = d.b[k] + (qp[i * 3 + k] + 32767) * d.sc[k];
+      N[i * 3 + k] = qn[i * 3 + k] / 127;
+    }
+    craftRaw = {
+      n: n, P: P, N: N,
+      S: new Uint8Array(decodeCraftBytes(d.s)), O: new Uint8Array(decodeCraftBytes(d.o)),
+      I: d.i32 ? new Uint32Array(decodeCraftBytes(d.i)) : new Uint16Array(decodeCraftBytes(d.i)),
+      slots: d.slots, b: d.b, a: d.a || CRAFT_ANCHORS_DEF,
+    };
+    SK.CRAFT_ANCHORS = craftRaw.a;
+    return craftRaw;
+  }
+  // mode: 'hangar'（船内 FS シェーダー用の sty・AO 焼き込み・位置オフセット込み）| 'space'（宇宙・惑星専用 PBR シェーダー用の cslot・ao 付き）
+  SK.buildCraftGeo = function (opt) {
+    opt = opt || {};
+    const raw = getCraftRaw();
+    if (!raw) {
+      const mb = new MB();
+      SK.craftParts(mb, opt.offset ? mat(opt.offset[0], opt.offset[1], opt.offset[2]) : new THREE.Matrix4(), 3);
+      const fb = mb.build();
+      if (opt.mode === 'space') {
+        const n = fb.attributes.position.count, cs = new Float32Array(n), ao = new Float32Array(n).fill(1);
+        const st = fb.attributes.sty.array;
+        for (let i = 0; i < n; i++) cs[i] = st[i] === 2 ? 7 : st[i] === 6 ? 1 : 0;
+        fb.setAttribute('cslot', new THREE.BufferAttribute(cs, 1));
+        fb.setAttribute('ao', new THREE.BufferAttribute(ao, 1));
+      }
+      return fb;
+    }
+    const n = raw.n, off = opt.offset || [0, 0, 0], isSpace = opt.mode === 'space';
+    const P = new Float32Array(n * 3), C = new Float32Array(n * 3);
+    const A = new Float32Array(n), AO = isSpace ? new Float32Array(n) : null;
+    const looks = raw.slots.map(function (name) { return CRAFT_PAL[name] || CRAFT_PAL.hull; });
+    for (let i = 0; i < n; i++) {
+      const k = i * 3, lk = looks[raw.S[i]], ao = raw.O[i] / 255;
+      P[k] = raw.P[k] + off[0]; P[k + 1] = raw.P[k + 1] + off[1]; P[k + 2] = raw.P[k + 2] + off[2];
+      if (isSpace) {
+        C[k] = lk.c[0]; C[k + 1] = lk.c[1]; C[k + 2] = lk.c[2];
+        A[i] = lk.id;
+        AO[i] = lk.em ? 1.0 : Math.pow(ao, 1.15);
+      } else {
+        const a = lk.em ? 1.0 : 1.0 - 0.72 * (1.0 - Math.pow(ao, 1.15));
+        C[k] = lk.c[0] * a; C[k + 1] = lk.c[1] * a; C[k + 2] = lk.c[2] * a;
+        A[i] = lk.sty;
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(P, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(raw.N.slice(), 3));
+    g.setAttribute('color', new THREE.BufferAttribute(C, 3));
+    if (isSpace) {
+      g.setAttribute('cslot', new THREE.BufferAttribute(A, 1));
+      g.setAttribute('ao', new THREE.BufferAttribute(AO, 1));
+    } else {
+      g.setAttribute('sty', new THREE.BufferAttribute(A, 1));
+    }
+    g.setIndex(new THREE.BufferAttribute(raw.I.slice(), 1));
+    g.computeBoundingSphere();
+    return g;
+  };
   SK.craftParts = function (mb, M, styOut) {
     unitGeos();
     const s = styOut === undefined ? 3 : styOut;
-    const add = function (geo, m) { return new THREE.Matrix4().multiplyMatrices(M, m); };
-    const P = function (geo, x, y, z, rx, ry, rz, sx, sy, sz, col, st) { mb.geo(geo, add(geo, mat(x, y, z, rx, ry, rz, sx, sy, sz)), col, st); };
-    const W = [0.90, 0.91, 0.93], O = [0.95, 0.52, 0.12], D = [0.14, 0.15, 0.18], GL = [0.10, 0.20, 0.30];
-    P(G.box, 0, 1.4, 0, 0, 0, 0, 3.6, 2.4, 10, W, s);                                  // 胴体
-    P(G.cone, 0, 1.4, 6.6, Math.PI / 2, 0, 0, 3.4, 3.4, 2.2, W, s);                     // 機首
-    P(G.box, 0, 2.75, 2.2, -0.12, 0, 0, 2.4, 0.9, 3.6, GL, 6);                         // 操縦席のガラス
+    const add = function (m) { return new THREE.Matrix4().multiplyMatrices(M, m); };
+    const P = function (geo, x, y, z, rx, ry, rz, sx, sy, sz, col, st) { mb.geo(geo, add(mat(x, y, z, rx, ry, rz, sx, sy, sz)), col, st); };
+    const W = [0.93, 0.95, 0.98], O = [0.96, 0.48, 0.09], D = [0.14, 0.15, 0.18], GL = [0.06, 0.16, 0.30];
+    P(G.box, 0, 3.4, 0, 0, 0, 0, 9.6, 3.8, 28, W, s);
+    P(G.cone, 0, 3.0, 16.5, Math.PI / 2, 0, 0, 7.0, 7.0, 4.5, W, s);
+    P(G.box, 0, 5.6, 6.5, -0.14, 0, 0, 4.8, 1.5, 7.0, GL, 6);
     for (let sd = -1; sd <= 1; sd += 2) {
-      P(G.box, sd * 3.3, 1.2, -1.2, 0, 0, 0, 2.2, 2.0, 7.5, O, s);                      // 積み荷の箱
-      P(G.box, sd * 5.6, 1.0, -2.4, 0, sd * 0.35, 0, 4.2, 0.35, 3.4, W, s);             // 翼
-      P(G.cyl, sd * 7.3, 1.0, -1.0, Math.PI / 2, 0, 0, 0.45, 4.2, 0.45, D, 6);          // 機関砲
-      P(G.cyl, sd * 1.8, 1.4, -5.6, Math.PI / 2, 0, 0, 1.8, 1.6, 1.8, D, 6);            // エンジン
-      P(G.cyl, sd * 1.8, 1.4, -6.45, Math.PI / 2, 0, 0, 1.4, 0.2, 1.4, [0.35, 0.85, 1.0], 2);
-      P(G.box, sd * 1.58, 0.1, 0, 0, 0, 0, 0.4, 0.4, 8, D, 6);                          // そり（胴体の横の面より 2cm 内側。同じ面に重なるとちらつく）
-      P(G.box, sd * 7.6, 1.2, -3.8, 0, 0, 0, 0.3, 0.3, 0.3, sd < 0 ? [0.1, 1, 0.2] : [1, 0.1, 0.1], 2);
+      P(G.box, sd * 7.5, 3.3, -2.0, 0, 0, 0, 4.6, 3.0, 16.5, O, s);
+      P(G.box, sd * 13.0, 3.0, -5.0, 0, sd * 0.42, 0, 8.0, 0.7, 9.0, W, s);
+      P(G.cyl, sd * 13.9, 2.5, 2.0, Math.PI / 2, 0, 0, 0.7, 10.5, 0.7, D, 6);
+      P(G.cyl, sd * 3.15, 3.25, -16.0, Math.PI / 2, 0, 0, 3.2, 2.8, 3.2, D, 6);
+      P(G.cyl, sd * 3.15, 3.25, -16.9, Math.PI / 2, 0, 0, 2.4, 0.4, 2.4, [0.30, 0.94, 1.0], 2);
     }
-    P(G.box, 0, 0.35, 5.2, 0, 0, 0, 0.6, 0.6, 3.2, D, 6);                              // 採掘レーザー
-    P(G.cyl, 0, 0.35, 6.9, Math.PI / 2, 0, 0, 0.9, 0.5, 0.9, [1.0, 0.6, 0.25], 2);
   };
 
   // ================= 組み立て =================
@@ -2325,6 +2441,7 @@ ${lampGL}
       eng: mesh(eng.build(), mats.eng),
     };
     if (FB) SK.meshes.furn = mesh(FB.build(), mats.main);
+    SK.meshes.craft = mesh(SK.buildCraftGeo({ offset: [0, FL1, 205], mode: 'hangar' }), mats.main);
     roomMeshes(root, mats);
     // テレビの画面（動画。js/tv.js）。船といっしょに動く
     if (COL.addTV) SK.tvList.forEach(function (t) {
