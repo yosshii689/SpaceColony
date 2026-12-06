@@ -153,6 +153,35 @@ ok('上昇して大気を抜けると宇宙の速さになる', !C.atmo && C.spe
 fly(C, { f: 1, down: true }, 120);
 ok('惑星から遠く離れると、宙域の座標に戻る', !C.frame, C.frame ? C.frame.name : 'なし');
 
+// ---- 宇宙での停止・微調整・後退（キーを離すと勝手に進まず、狙った場所でピタッと止まる） ----
+let Cs = craftAt([0, 0, 5000], [0, 0, 1]);
+fly(Cs, { f: 1 }, 1.2);
+const spdAfterW = Cs.speed;
+fly(Cs, {}, 1.8);
+const pHold0 = Cs.pos.slice();
+fly(Cs, {}, 3.0);
+const drift = V.len(V.sub(Cs.pos, pHold0));
+ok('宇宙で W を離すと自動で 0 m/s に完全停止し、そのまま流されない', spdAfterW > 60 && Cs.speed === 0 && V.len(Cs.vel) === 0 && drift === 0,
+   'W後 ' + Math.round(spdAfterW) + ' m/s → 停止 ' + Cs.speed + ' m/s, ずれ ' + drift.toFixed(3) + ' m');
+// 短い W タップで少しずつ狙った位置へ寄せられる
+const pTap0 = Cs.pos.slice();
+fly(Cs, { f: 1 }, 0.25);
+fly(Cs, {}, 1.0);
+const tapDist = V.len(V.sub(Cs.pos, pTap0));
+ok('宇宙で W を短く押すと数mだけ進んでピタッと止まる', tapDist > 1 && tapDist < 12 && Cs.speed === 0, tapDist.toFixed(1) + ' m');
+// S を押すと急停止のあと後退でき、離すとまたピタッと止まる
+fly(Cs, { f: 1 }, 1.5);
+fly(Cs, { f: -1 }, 0.35);
+const afterBrake = Cs.speed;
+fly(Cs, { f: -1 }, 0.9);
+const revSpeed = Cs.speed;
+fly(Cs, {}, 1.0);
+ok('S で強ブレーキ→一時停止→後退し、離すと再び完全停止', afterBrake >= -0.1 && afterBrake < 5 && revSpeed < -20 && Cs.speed === 0 && V.len(Cs.vel) === 0,
+   'ブレーキ直後 ' + afterBrake.toFixed(1) + ' m/s, 後退 ' + revSpeed.toFixed(1) + ' m/s, 解放後 ' + Cs.speed);
+// Shift 単独押しで勝手にブースト発進しない
+fly(Cs, { down: true }, 1.0);
+ok('宇宙で Shift 単独押しでは勝手に前進しない', Cs.speed === 0 && V.len(Cs.vel) === 0, Cs.speed + ' m/s');
+
 // ---- 溶岩には入れない ----
 P.enterRegion(5, new THREE.Scene()); P.tick();
 const vol = P.list[0];

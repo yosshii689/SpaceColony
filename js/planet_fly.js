@@ -1,9 +1,9 @@
-// 惑星へ降りる: 採掘艇の飛び方（No Man's Sky と同じ操作）・パルスエンジン・大気圏への突入・着陸と離陸・惑星の上を歩く
-//  飛ぶ: マウス 機首の向き ／ W 加速 ／ S 減速 ／ A D 横に傾ける（ロール） ／ Shift（または W二回押し）ブースト
-//        Space パルスエンジン（宇宙でだけ。もう一度 Space か S で止まる。惑星や母船に近づくと自動で止まる）
-//        E 着陸（地面の近くで）・船を降りる ／ W 長押し（または Space）離陸
+// 惑星へ降りる: 採掘艇の飛び方・パルスエンジン・大気圏への突入・着陸と離陸・惑星の上を歩く
+//  飛ぶ: マウス 機首の向き ／ W 前進 ／ S ブレーキ・後退（宇宙ではキーを離すと自動でピタッと停止） ／ A D 横に傾ける（ロール）
+//        Shift+W（または W二回押し）ブースト ／ Space パルスエンジン（宇宙でだけ。もう一度 Space か S で止まる。惑星や母船に近づくと自動で止まる）
+//        E 着陸（地面の近くで）・着艦（母船の近くで）・船を降りる ／ Q 自動着艦（母船の近くで） ／ W 長押し（または Space）離陸
 //  歩く: WASD ／ W二回押し・Shift 走る ／ Space ジャンプ、長押しでジェットパック ／ E 船に乗る ／ C 船を呼ぶ
-//  速さは No Man's Sky の目安に合わせる（大気の中: 巡航 70・最高 150・ブースト 450 m/s、宇宙: 巡航 100・ブースト 2,200 m/s、パルス 40,000 m/s）
+//  速さ（大気の中: 巡航 100・最高 220・ブースト 460 m/s、宇宙: 停止 0・後退 -75・最高 520・ブースト 3,600 m/s、パルス 65,000 m/s）
 //  採掘艇の状態 C: frame（その中にいる惑星。無ければ宙域の座標）, lp / lv（frame の座標での位置と速度）, lf / lu（前と上）, speed, state（fly / land / landed / takeoff）
 (function () {
   'use strict';
@@ -14,11 +14,11 @@
   const ease = function (t) { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 
   const SPD = F.SPD = {
-    atmo: { min: 20, cruise: 70, max: 150, boost: 450 },
-    space: { min: 0, cruise: 100, max: 300, boost: 2200 },
-    pulse: 40000,
+    atmo: { min: 20, cruise: 100, max: 220, boost: 460 },
+    space: { min: -75, cruise: 0, max: 520, boost: 3600 },
+    pulse: 65000,
   };
-  const PULSE_CHARGE = 1.1, LAND_ALT = 260, CLEAR = 3.2;
+  const PULSE_CHARGE = 0.65, LAND_ALT = 280, CLEAR = 5.5;
   F.LAND_ALT = LAND_ALT;
 
   // ---- 小さな道具 ----
@@ -59,7 +59,7 @@
   F.init = function (C, f, u) {
     C.frame = null; C.lp = C.pos.slice(); C.lv = C.vel.slice();
     C.lf = V.norm(f); C.lu = V.norm(u); ortho(C);
-    C.speed = V.len(C.vel); C.state = 'fly'; C.pulse = 0; C.pulseT = 0; C.heat = 0; C.holdW = 0; C.alt = 1e9; C.atmo = false; C.scrape = 0; C.msgT = 0;
+    C.speed = V.len(C.vel); C.state = 'fly'; C.pulse = 0; C.pulseT = 0; C.heat = 0; C.holdW = 0; C.stopPause = 0; C.alt = 1e9; C.atmo = false; C.scrape = 0; C.msgT = 0;
     F.syncRC(C);
   };
   // 宙域の座標（RC）での位置・速度・向きを決める（採掘・機関砲・着艦・描く物はこちらを使う）
@@ -109,19 +109,19 @@
   }
   // 進む先に惑星（大気の少し外）・母船・隕石があれば止める
   function pulseAhead(C) {
-    const v = C.speed, look = v * 1.3 + 3000, f = C.f;
+    const v = C.speed, look = v * 1.1 + 3000, f = C.f;
     for (let k = 0; k < P.list.length; k++) {
       const pl = P.list[k], d = V.len(V.sub(C.pos, pl.center)), lim = pl.Ra + 12000;
-      if (d < lim + v * 0.6) return pl.name + 'に近づいたので、パルスエンジンを止めました';
+      if (d < lim + v * 0.5) return pl.name + 'に近づいたので、パルスエンジンを止めました';
       const to = V.sub(pl.center, C.pos), along = V.dot(to, f);
       if (along > 0 && along < look + pl.Ra) { const side = V.len(V.sub(to, V.mul(f, along))); if (side < lim && d - lim < look) return pl.name + 'に近づいたので、パルスエンジンを止めました'; }
     }
     const SH = COL.SHIP;
-    if (SH && V.len(V.sub(C.pos, SH.P)) < 2500 + v * 0.8) return '母船に近づいたので、パルスエンジンを止めました';
+    if (SH && V.len(V.sub(C.pos, SH.P)) < 2500 + v * 0.6) return '母船に近づいたので、パルスエンジンを止めました';
     return '';
   }
   function stopPulse(C, msg) {
-    if (C.pulse >= 1) C.speed = Math.min(C.speed, SPD.space.boost);
+    if (C.pulse >= 1) C.speed = Math.min(C.speed, 1400);
     C.pulse = 0; C.pulseT = 0;
     if (msg) say(C, msg);
   }
@@ -170,9 +170,9 @@
       else if (C.pulse >= 1) { const why = pulseAhead(C); if (why) stopPulse(C, why); }
     }
     // ---- 向き（マウスで機首、A D でロール） ----
-    const turn = C.pulse >= 1 ? 0.3 : 1, mr = 2.6 * dt;
-    const yaw = clamp(-(inp.yaw || 0) * 0.9, -mr, mr) * turn, pitch = clamp((inp.pitch || 0) * 0.9, -mr, mr) * turn;
-    const roll = (inp.s || 0) * 1.9 * dt * (C.pulse >= 1 ? 0.5 : 1);
+    const turn = C.pulse >= 1 ? 0.35 : 1, mr = 3.0 * dt;
+    const yaw = clamp(-(inp.yaw || 0) * 0.95, -mr, mr) * turn, pitch = clamp((inp.pitch || 0) * 0.95, -mr, mr) * turn;
+    const roll = (inp.s || 0) * 2.2 * dt * (C.pulse >= 1 ? 0.5 : 1);
     C.lf = rot(C.lf, C.lu, yaw);
     const right = V.norm(V.cross(C.lf, C.lu));
     C.lf = rot(C.lf, right, pitch); C.lu = rot(C.lu, right, pitch);
@@ -180,22 +180,57 @@
     ortho(C);
     // 大気の中（とその少し上）では、傾けていないとき水平に戻る
     if (pl && C.rr < pl.Ra + 6000 && Math.abs(inp.s || 0) < 0.1) autoLevel(C, dt, C.atmo ? 1.8 : 0.6);
-    // ---- 速さ（離すと巡航の速さに戻る） ----
+    // ---- 速さ（宇宙ではキーを離すとピタッと停止・S で強ブレーキと後退。大気の中では滑空巡航） ----
     const S = C.atmo ? SPD.atmo : SPD.space;
-    const boost = (inp.down || inp.run) && (inp.f || 0) >= 0;
-    let target = inp.f > 0 ? S.max : inp.f < 0 ? S.min : S.cruise, acc;
-    if (boost) target = S.boost;
-    if (C.mineLock && space) target = Math.min(target, 3);
-    if (C.pulse >= 1) { target = SPD.pulse; acc = 15000; }
-    else if (C.pulse > 0) { target = Math.max(C.speed, S.cruise); acc = 60; }
-    else if (C.speed > target) acc = C.atmo && C.speed > SPD.atmo.boost + 20 ? 650 : inp.f < 0 ? 200 : 90;
-    else acc = boost ? (C.atmo ? 170 : 650) : 75;
+    const fIn = inp.f || 0;
+    const boost = (inp.down || inp.run) && fIn > 0;
+    let target, acc;
+    if (C.pulse >= 1) {
+      target = SPD.pulse; acc = 26000;
+    } else if (C.pulse > 0) {
+      target = Math.max(C.speed, S.cruise); acc = 100;
+    } else if (space) {
+      if (fIn > 0) {
+        C.stopPause = 0;
+        target = boost ? S.boost : S.max;
+        if (C.mineLock) target = Math.min(target, 3);
+        if (C.speed < 0) acc = 600;
+        else if (boost) acc = 1400;
+        else acc = C.speed < 35 ? 75 : C.speed < 150 ? 175 : 280;
+      } else if (fIn < 0) {
+        if (C.speed > 1.0) {
+          target = 0;
+          acc = Math.max(800, C.speed * 3.0);
+          if (C.speed > 5) C.stopPause = 0.28;
+        } else if ((C.stopPause || 0) > 0) {
+          target = 0; C.speed = 0; acc = 900;
+          C.stopPause = Math.max(0, C.stopPause - dt);
+        } else {
+          target = S.min;
+          acc = Math.abs(C.speed) < 30 ? 85 : 165;
+        }
+      } else {
+        C.stopPause = 0;
+        target = 0;
+        // キーを離すと慣性制御で狙った場所に停止（Shift 単独押しはさらに急停止）
+        acc = inp.down ? Math.max(950, Math.abs(C.speed) * 4.0) : Math.max(260, Math.abs(C.speed) * 1.8);
+      }
+    } else {
+      C.stopPause = 0;
+      target = boost ? S.boost : fIn > 0 ? S.max : fIn < 0 ? S.min : S.cruise;
+      if (C.speed > target) acc = C.speed > SPD.atmo.boost + 20 ? 950 : fIn < 0 ? 360 : 140;
+      else acc = boost ? 280 : 135;
+    }
     C.speed += clamp(target - C.speed, -acc * dt, acc * dt);
+    if (space && C.pulse === 0 && target === 0 && Math.abs(C.speed) < 0.35) C.speed = 0;
+    C.boost = boost && C.pulse === 0;
     // 大気圏突入の熱（大気の中で、大気の中の最高速より速いと出る）
     const hot = C.atmo && C.speed > SPD.atmo.boost + 40 ? clamp((C.speed - SPD.atmo.boost) / 1400, 0.25, 1) * (pl.T.atmo ? 1 : 0.15) : 0;
     C.heat += (hot - C.heat) * Math.min(1, dt * 3);
-    // ---- 進む ----
-    C.lv = V.lerp(C.lv, V.mul(C.lf, C.speed), Math.min(1, dt * (C.pulse >= 1 ? 8 : 4)));
+    // ---- 進む（宇宙で停止・微調整のときは横滑りもすぐ止める） ----
+    const lvRate = C.pulse >= 1 ? 8 : (space && target === 0) ? 12 : (space && Math.abs(C.speed) < 80) ? 9 : 4.5;
+    C.lv = V.lerp(C.lv, V.mul(C.lf, C.speed), Math.min(1, dt * lvRate));
+    if (space && C.pulse === 0 && C.speed === 0 && target === 0 && V.len(C.lv) < 0.35) C.lv = [0, 0, 0];
     C.lp = V.add(C.lp, V.mul(C.lv, dt));
     if (pl) groundAvoid(C, dt);
   }
@@ -219,7 +254,7 @@
   F.startLand = function (C) {
     const pl = C.frame;
     if (!pl) return '着陸できる地面がありません';
-    const up = V.norm(C.lp), fw = tangent(C.lf, up), ahead = Math.min(70, C.speed * 0.6);
+    const up = V.norm(C.lp), fw = tangent(C.lf, up), ahead = Math.min(70, Math.max(0, C.speed) * 0.6);
     return startLand(C, V.norm(V.add(up, V.mul(fw, ahead / pl.R))));
   };
   function landStep(C, dt) {
@@ -303,7 +338,8 @@
     if (C.pulse >= 1) return 'パルスエンジン';
     if (C.pulse > 0) return 'パルス起動中';
     if (C.frame && C.atmo) return C.frame.T.atmo ? '大気圏内の飛行' : '低空の飛行';
-    return '宇宙の飛行';
+    if (Math.abs(C.speed) < 0.5) return '宇宙（停止中）';
+    return C.speed < -0.5 ? '宇宙（後退）' : '宇宙の飛行';
   };
   F.hudLines = function (C) {
     const L = [];
@@ -316,22 +352,24 @@
       if (nb) L.push('近くの惑星 ' + nb.pl.name + '（地表まで ' + km(Math.max(0, nb.d - nb.pl.R)) + '）');
     }
     L.push('飛び方　 ' + F.modeName(C));
-    L.push('速度　　 ' + Math.round(C.speed).toLocaleString() + ' m/s（時速 ' + Math.round(C.speed * 3.6).toLocaleString() + ' km）');
+    const spAbs = Math.abs(C.speed);
+    const spTag = C.speed < -0.5 ? '（後退）' : (!C.atmo && C.state === 'fly' && spAbs < 0.5 ? '（停止）' : '');
+    L.push('速度　　 ' + Math.round(spAbs).toLocaleString() + ' m/s（時速 ' + Math.round(spAbs * 3.6).toLocaleString() + ' km）' + spTag);
     return L;
   };
   F.helpText = function (C) {
     if (C.state === 'landed') return 'E 船を降りる ／ W 長押し・Space 離陸';
-    if (C.frame && C.atmo) return 'マウス 向き ／ W 加速 ／ S 減速 ／ A D ロール ／ Shift ブースト ／ 地面の近くで E 着陸';
-    return 'マウス 向き ／ W 加速 ／ S 減速 ／ A D ロール ／ Shift ブースト ／ Space パルスエンジン';
+    if (C.frame && C.atmo) return 'マウス 向き ／ W 加速 ／ S 減速 ／ A D ロール ／ Shift+W ブースト ／ 地面の近くで E 着陸';
+    return 'マウス 向き ／ W 前進 ／ S ブレーキ・後退（離すと自動停止） ／ A D ロール ／ Shift+W ブースト ／ Space パルス';
   };
 
   // ================= 惑星の上を歩く =================
   //  Fo: { pl, p（足もと。惑星の座標）, v, fwd（水平の前）, pitch, fuel（ジェットパック 0〜1）, swim, grounded }
   F.makeFoot = function (C) {
     const pl = C.frame, up = V.norm(C.lp), right = V.norm(V.cross(tangent(C.lf, up), up));
-    // 機体の左わき 11m（翼の外）の地面に降りる（降りられなければ右）
-    let d = V.norm(V.add(up, V.mul(right, -11 / pl.R)));
-    if (P.surface(pl, d).lava || P.surface(pl, d).water) d = V.norm(V.add(up, V.mul(right, 11 / pl.R)));
+    // 大型重採掘艦（翼幅 34m）の左翼の外 20.5m の地面に降りる（降りられなければ右）
+    let d = V.norm(V.add(up, V.mul(right, -20.5 / pl.R)));
+    if (P.surface(pl, d).lava || P.surface(pl, d).water) d = V.norm(V.add(up, V.mul(right, 20.5 / pl.R)));
     const p = V.mul(d, P.groundR(pl, d) + 0.05);
     return { pl: pl, p: p, v: [0, 0, 0], fwd: tangent(C.lf, d), pitch: 0, fuel: 1, swim: false, grounded: true, spaceT: 0, hot: 0 };
   };
@@ -403,14 +441,15 @@
     Fo.hot = Math.max(0, (Fo.hot || 0) - dt);
     return Fo;
   };
-  // 船の形（箱）から押し出す。C の座標は惑星の座標
+  // 大型重採掘艦の当たり判定から押し出す（胴体＋鉱石ポッド。高い外翼の下は歩ける）。C の座標は惑星の座標
   function shipPush(C, np) {
     if (C.state !== 'landed' || !C.lp) return;
     const d = V.sub(np, C.lp), rt = V.cross(C.lf, C.lu);
     const x = V.dot(d, rt), y = V.dot(d, C.lu), z = V.dot(d, C.lf), m = 0.35;
-    const X = 7.9 + m, Z0 = -6.6 - m, Z1 = 7.8 + m;
-    if (y > 3.3 || y < -1 || Math.abs(x) > X || z < Z0 || z > Z1) return;
-    // いちばん近い面へ（船の上に乗るのは無し）
+    // 胴体と両舷鉱石ポッド（幅 ±10.2m・長さ -16.8〜+18.9m・高さ 7.4m）。高所（ジェットパック中）は外翼 ±17m も押し出す
+    const inWing = y > 2.1 && y < 5.8 && z > -13.2 - m && z < 5.0 + m;
+    const X = (inWing ? 17.0 : 10.2) + m, Z0 = -16.8 - m, Z1 = 18.9 + m;
+    if (y > 7.4 || y < -1 || Math.abs(x) > X || z < Z0 || z > Z1) return;
     const ex = X - Math.abs(x), e0 = z - Z0, e1 = Z1 - z;
     let nx = x, nz = z;
     if (ex <= e0 && ex <= e1) nx = Math.sign(x || 1) * X; else if (e0 < e1) nz = Z0; else nz = Z1;
@@ -425,7 +464,7 @@
     const pl = Fo.pl, up = V.norm(Fo.p);
     for (let k = 0; k < 8; k++) {
       const a = k * Math.PI / 4, dirH = V.add(V.mul(Fo.fwd, Math.cos(a)), V.mul(V.cross(Fo.fwd, up), Math.sin(a)));
-      const d = V.norm(V.add(up, V.mul(dirH, 24 / pl.R))), s = P.surface(pl, d);
+      const d = V.norm(V.add(up, V.mul(dirH, 30 / pl.R))), s = P.surface(pl, d);
       if (s.water || s.lava) continue;
       if (C.frame !== pl) { C.frame = pl; }
       const g = P.groundR(pl, d), from = V.mul(V.norm(V.add(d, V.mul(dirH, 260 / pl.R))), g + 220);

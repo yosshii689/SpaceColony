@@ -305,6 +305,7 @@
     leafMap: { value: null },
     inDomeK: { value: 0 },                                    // カメラが船の中（球か本体の部屋）か
     lampK: { value: 1 },                                      // 部屋の灯りの明るさ
+    lampTint: { value: new THREE.Color(1.0, 0.89, 0.74) },    // 船内ムード照明の色（操作盤で切替可能）
   };
   const COMMON = `
     uniform vec3 camL, envSunL, envSunC, envAmbC, skySunL, skySunC, skyAmbC, wfogC;
@@ -454,9 +455,9 @@ ${lampGL}
       }
     }`;
   // 本体の部屋の照明: 天井の格子の灯り（下向きのスポット）とシャンデリア
-  const LCOL = 'vec3(1.0, 0.89, 0.74)';
+  const LCOL = 'lampTint';
   const ROOMLIGHT = `
-    uniform vec3 chandP;
+    uniform vec3 chandP, lampTint;
     uniform float lampK;
     bool lightOn(vec2 q, float cy) {
       if (q.y < ${f(IN_Z + 1)}) return false;
@@ -981,6 +982,34 @@ ${lampGL}
       }
       gl_FragColor = vec4(c, a);
     }`;
+  // 屋内プール・ジャグジー・浴槽の半透明の水面（上からも水中からも透けて底のタイルや階段が見える。vS > 0.5 で泡立つジャグジー）
+  const POOL_FS = COMMON + COL.GL.CAUSTIC + `
+    uniform float lampK;
+    varying vec3 vL, vN, vC;
+    varying float vS;
+    void main() {
+      vec3 N = normalize(vN), Vd = normalize(camL - vL);
+      float cv = abs(dot(N, Vd)), F = 0.04 + 0.96 * pow(1.0 - cv, 4.0);
+      vec2 p = vL.xz; float t = time;
+      float w = 0.88 + 0.12 * sin(p.x * 3.1 + t * 2.1) * cos(p.y * 2.9 - t * 1.8);
+      float c1 = caustic(p * 0.42, t * 0.85);
+      vec3 aqua = mix(vec3(0.08, 0.58, 0.78), vec3(0.24, 0.84, 0.96), clamp(c1 * 0.75 + 0.25, 0.0, 1.0)) * w;
+      vec3 env = vec3(0.42, 0.44, 0.48) * (0.65 + 0.35 * lampK);
+      vec3 col = mix(aqua * (0.85 + 0.35 * lampK), env, F * 0.45);
+      float a = mix(0.46, 0.86, F);
+      if (vS > 0.5) {
+        float b1 = smoothstep(0.60, 0.90, svn(p * 6.5 + vec2(t * 1.1, -t * 0.9)));
+        float b2 = smoothstep(0.66, 0.92, svn(p * 13.0 + vec2(-t * 1.4, t * 1.2)));
+        float foam = clamp(b1 * 0.50 + b2 * 0.72, 0.0, 1.0);
+        col = mix(col + vec3(0.08, 0.22, 0.30), vec3(0.95, 0.99, 1.0), foam * 0.58);
+        a = clamp(a + foam * 0.26, 0.0, 0.92);
+      }
+      if (camL.y < vL.y) {
+        col = mix(col, vec3(0.32, 0.82, 0.95), 0.35);
+        a = min(a, 0.52);
+      }
+      gl_FragColor = vec4(col, a);
+    }`;
   // ガラス（後ろの壁の窓・手すり・エレベーターの筒）
   const WIN_FS = COMMON + SKY + ENVREFL + `
     varying vec3 vL, vN, vC;
@@ -1332,12 +1361,13 @@ ${lampGL}
   // ================= 部屋の中の物と、当たり判定・使える場所 =================
   //  場所の番号: 0 = ガラスの球（海とビーチ）, 1 = 本体の1階, 2 = 本体の2階
   //  solids[場所] = [{ x0, x1, y0, y1, z0, z1 }]（乗れる上面と、ぶつかる横の面）。spots = [{ id, deck, p: [x, y, z], r }]
-  const solids = { 0: [], 1: [], 2: [] }, spots = [];
+  const solids = { 0: [], 1: [], 2: [] }, spots = [], waterZones = [];
   const solid = function (deck, x0, x1, y0, y1, z0, z1) { solids[deck].push({ x0: Math.min(x0, x1), x1: Math.max(x0, x1), y0: y0, y1: y1, z0: Math.min(z0, z1), z1: Math.max(z0, z1) }); };
   const spot = function (id, deck, x, y, z, r) { spots.push({ id: id, deck: deck, p: [x, y, z], r: r }); };
-  SK.solids = solids; SK.spots = spots;
+  const addWaterZone = function (z) { waterZones.push(z); return z; };
+  SK.solids = solids; SK.spots = spots; SK.waterZones = waterZones;
   // Blender で作った家具（js/furniture.js）。ry: 家具の正面（座った人の向き）を +z から回す角度
-  let FB = null;
+  let FB = null, poolW = null;
   function fur(deck, name, x, y, z, ry, opt, noSolid) {
     if (!FB || !COL.FURN.has(name)) return null;
     const r = FB.put(name, x, y, z, ry, opt);
@@ -1621,31 +1651,89 @@ ${lampGL}
     sofa(mb, 1, 30, y, 132, 4.5, Math.PI, VELVET_R);
     roundTable(mb, 1, 30, y, 135.6, 0.9, 0.5);
     spot('bed', 1, BDX, y, BDZ - 6, 4.5);
-    // ---- 浴室（左）: 丸いジャグジー（大理石の縁と金の輪、光る水）、寝椅子、鉢 ----
+    // ---- 浴室（左）: 歩いて入れる丸い大理石ジャグジー（階段・水中ベンチ・半透明の泡立つ湯・水中ライト）、寝椅子、鉢 ----
     const JX = -40, JZ = 146;
-    mb.cyl(JX, y + 0.45, JZ, 10, 0.9, MARBLE, 24);
-    mb.geo(ringOf(5.0, 0.15), mat(JX, y + 0.92, JZ, Math.PI / 2, 0, 0), GOLD, 9);
-    mb.geo(new THREE.CircleGeometry(4.4, 48), mat(JX, y + 0.86, JZ, -Math.PI / 2, 0, 0), [1, 1, 1], 14);
-    solid(1, JX - 4.9, JX + 4.9, y, y + 0.9, JZ - 4.9, JZ + 4.9);
+    {
+      const RO = 5.0, RI = 4.35, RS = 5.55, H = 0.90, WY = 0.82, SEG = 64;
+      // 外周ステップリングと外縁（中が空洞）
+      mb.geo(new THREE.CylinderGeometry(RS, RS, 0.28, SEG, 1, true), mat(JX, y + 0.14, JZ), MARBLE, 24);
+      mb.geo(new THREE.RingGeometry(RO, RS, SEG, 1), mat(JX, y + 0.28, JZ, -Math.PI / 2, 0, 0), MARBLE, 24);
+      mb.geo(ringOf(RS, 0.04), mat(JX, y + 0.28, JZ, Math.PI / 2, 0, 0), GOLD, 9);
+      // 外壁・内壁・上面リム
+      mb.geo(new THREE.CylinderGeometry(RO, RO, H - 0.28, SEG, 1, true), mat(JX, y + 0.28 + (H - 0.28) / 2, JZ), MARBLE, 24);
+      mb.geo(new THREE.RingGeometry(RI, RO, SEG, 1), mat(JX, y + H, JZ, -Math.PI / 2, 0, 0), MARBLE, 24);
+      mb.geo(ringOf(RO, 0.08), mat(JX, y + H + 0.02, JZ, Math.PI / 2, 0, 0), GOLD, 9);
+      mb.geo(ringOf(RI, 0.04), mat(JX, y + H + 0.01, JZ, Math.PI / 2, 0, 0), GOLD, 9);
+      for (let k = 0; k < SEG; k++) {
+        const a0 = k / SEG * TAU, a1 = (k + 1) / SEG * TAU, am = (a0 + a1) / 2;
+        const p = function (a, yy) { return [JX + Math.cos(a) * RI, yy, JZ + Math.sin(a) * RI]; };
+        mb.quad(p(a0, y + 0.04), p(a1, y + 0.04), p(a1, y + H), p(a0, y + H), [0.36, 0.70, 0.82], 24, [-Math.cos(am), 0, -Math.sin(am)]);
+      }
+      // 沈み込んだアクア大理石の底・水中ベンチ・水中シアン光輪
+      mb.geo(new THREE.CircleGeometry(RI, SEG), mat(JX, y + 0.04, JZ, -Math.PI / 2, 0, 0), [0.34, 0.72, 0.84], 24);
+      mb.geo(ringOf(RI - 0.06, 0.035), mat(JX, y + 0.36, JZ, Math.PI / 2, 0, 0), [0.35, 0.92, 1.0], 2);
+      for (let k = 8; k < 24; k++) {
+        const a = k / 32 * TAU, bx = JX + Math.cos(a) * 3.85, bz = JZ + Math.sin(a) * 3.85;
+        mb.box(bx, y + 0.21, bz, 0.82, 0.34, 0.82, [0.78, 0.88, 0.92], 24, -a);
+      }
+      // +x 側（部屋入口向き）の歩行用出入り階段（外ステップ＋縁またぎ段＋水中ステップ＋金手すり）
+      sbox(mb, 1, JX + 5.30, y, JZ, 0.9, 0.42, 2.4, MARBLE, 24);
+      solid(1, JX + 4.35, JX + 5.00, y, y + 0.86, JZ - 1.1, JZ + 1.1);
+      sbox(mb, 1, JX + 4.02, y, JZ, 0.85, 0.44, 2.2, [0.46, 0.78, 0.88], 24);
+      for (const sd of [-1, 1]) mb.geo(new THREE.TorusGeometry(0.45, 0.032, 8, 20, Math.PI), mat(JX + 4.68, y + H, JZ + sd * 1.15, 0, Math.PI / 2, 0), GOLD, 9);
+      // 入口（+x 側 |a| < 0.36）以外の外周リムだけに当たり判定を置き、中は空洞で自由に入れる
+      for (let k = 0; k < 16; k++) {
+        const a = (k + 0.5) / 16 * TAU;
+        if (Math.cos(a) > 0.82) continue;
+        const rx = JX + Math.cos(a) * 4.68, rz = JZ + Math.sin(a) * 4.68;
+        solid(1, rx - 0.48, rx + 0.48, y, y + H, rz - 0.48, rz + 0.48);
+      }
+      // 半透明で泡立つ水面
+      poolW.geo(new THREE.CircleGeometry(RI - 0.02, SEG), mat(JX, y + WY, JZ, -Math.PI / 2, 0, 0), [1, 1, 1], 1);
+      addWaterZone({ deck: 1, shape: 'cyl', x: JX, z: JZ, r: RI - 0.05, yBot: y + 0.04, yWat: y + WY, name: 'ロイヤル・ジャグジー' });
+    }
     for (let k = 0; k < 3; k++) lounger(mb, 1, -26 - k * 2.4, y, 132, 0);
     planter(mb, 1, -52, y, 160, 1.2, 4.5);
     planter(mb, 1, -24, y, 164, 1.0, 0);
-    // ---- 格納庫: 床の線、発進口の枠（船首）、積み荷、操作盤、採掘艇（機首は船首の方） ----
-    mb.box(0, y + 0.02, 205, 16, 0.04, 22, [0.95, 0.75, 0.12], 0);
-    mb.box(0, y + 0.03, 205, 15.2, 0.04, 21.2, [0.24, 0.26, 0.29], 6);
-    for (let z = 180; z <= 226; z += 6) mb.box(0, y + 0.04, z, 0.4, 0.04, 2.5, [0.95, 0.75, 0.12], 2);
-    mb.box(0, CE1 - 0.6, Z1_END - 0.3, 24, 0.5, 0.3, [1.0, 0.55, 0.15], 2);
-    for (let sd = -1; sd <= 1; sd += 2) mb.box(sd * 12, y + 3.7, Z1_END - 0.3, 0.5, 7.4, 0.3, [1.0, 0.55, 0.15], 2);
-    for (let k = 0; k < 8; k++) {
-      const sd = k % 2 ? 1 : -1, z = 180 + Math.floor(k / 2) * 6, n = 1 + (k * 7) % 3;
-      for (let q = 0; q < n; q++) sbox(mb, 1, sd * (26 + (k % 3) * 3), y + q * 2.2, z, 3.4, 2.2, 3.4, q % 2 ? [0.55, 0.40, 0.20] : [0.25, 0.42, 0.55], 0);
+    // ---- 格納庫: 大型発進パッド、拡幅された船首発進口、積み荷、双対操作盤、大型重採掘艦（機首は船首の方） ----
+    mb.box(0, y + 0.015, 205, 38.4, 0.03, 40.4, [0.95, 0.72, 0.14], 0);
+    mb.box(0, y + 0.032, 205, 36.8, 0.03, 38.8, [0.18, 0.20, 0.24], 6);
+    for (let sd = -1; sd <= 1; sd += 2) {
+      // 発進パッド両脇の光るシアン誘導ライン＆格納庫スタンション灯
+      mb.box(sd * 18.0, y + 0.05, 205, 0.28, 0.03, 37.6, [0.28, 0.90, 1.0], 2);
+      mb.box(sd * 11.2, y + 0.048, 205, 0.18, 0.02, 34.0, [0.95, 0.72, 0.14], 0);
+      [186, 204, 222].forEach(function (pz) {
+        sbox(mb, 1, sd * 21.8, y, pz, 0.7, 3.2, 0.7, [0.22, 0.24, 0.28], 6);
+        mb.box(sd * 21.42, y + 1.8, pz, 0.12, 2.2, 0.26, [0.28, 0.90, 1.0], 2);
+      });
     }
-    sbox(mb, 1, 14, y, 182, 3, 1.1, 1.2, [0.4, 0.42, 0.46], 6);
-    mb.box(14, y + 1.3, 181.6, 2.8, 0.9, 0.08, [0.3, 0.9, 1.0], 8);
-    SK.craftParts(mb, mat(0, y + 0.3, 205, 0, 0, 0), 3);
-    solid(1, -8, 8, y, y + 3.5, 197, 213);
-    spot('craft', 1, 0, y, 189, 4.5);
-    SK.CRAFT_STAND = [0, y + 0.02, 189];
+    for (let z = 178; z <= 228; z += 5) mb.box(0, y + 0.05, z, 0.55, 0.03, 2.6, [1.0, 0.74, 0.18], 2);
+    // 船首の大型発進口フレーム（幅 36.4m・高さ 7.4m に拡幅。大型重採掘艦の翼幅 34m が余裕で通る）
+    mb.box(0, CE1 - 0.5, Z1_END - 0.3, 36.8, 0.55, 0.4, [1.0, 0.56, 0.14], 2);
+    for (let sd = -1; sd <= 1; sd += 2) {
+      mb.box(sd * 18.2, y + 3.75, Z1_END - 0.3, 0.55, 7.5, 0.4, [1.0, 0.56, 0.14], 2);
+      mb.box(sd * 17.5, y + 3.75, Z1_END - 0.26, 0.16, 7.1, 0.24, [0.28, 0.90, 1.0], 2);
+    }
+    for (let k = -3; k <= 3; k++) mb.box(k * 4.8, y + 3.75, Z1_END - 0.12, 0.32, 7.2, 0.2, [0.16, 0.18, 0.22], 6);
+    // 積み荷コンテナ（大型翼の邪魔にならないよう両壁ぎわ x = ±33..41 へ配置）
+    for (let k = 0; k < 8; k++) {
+      const sd = k % 2 ? 1 : -1, z = 178 + Math.floor(k / 2) * 6.5, n = 1 + (k * 7) % 3;
+      for (let q = 0; q < n; q++) sbox(mb, 1, sd * (33 + (k % 3) * 3.5), y + q * 2.2, z, 3.4, 2.2, 3.4, q % 2 ? [0.65, 0.42, 0.18] : [0.24, 0.44, 0.58], 0);
+    }
+    // 双対の格納庫管制コンソール（後部タラップの左右）
+    for (let sd = -1; sd <= 1; sd += 2) {
+      sbox(mb, 1, sd * 13.5, y, 179.5, 3.4, 1.15, 1.25, [0.26, 0.28, 0.33], 6);
+      mb.box(sd * 13.5, y + 1.38, 179.15, 3.1, 1.05, 0.08, [0.3, 0.9, 1.0], 8);
+      mb.box(sd * 13.5, y + 1.18, 179.5, 3.5, 0.06, 1.32, GOLD, 9);
+    }
+    // 大型重採掘艦の当たり判定（胴体・鉱石ポッド・高い外翼。外翼の下 y < 2.3m は歩いてくぐれる！）
+    solid(1, -5.2, 5.2, y, y + 6.6, 189.2, 223.8);
+    solid(1, -10.2, -4.8, y, y + 5.2, 194.2, 213.0);
+    solid(1, 4.8, 10.2, y, y + 5.2, 194.2, 213.0);
+    solid(1, -17.0, -10.0, y + 2.3, y + 5.6, 191.8, 212.2);
+    solid(1, 10.0, 17.0, y + 2.3, y + 5.6, 191.8, 212.2);
+    spot('craft', 1, 0, y, 184.5, 8.0);
+    SK.CRAFT_STAND = [0, y + 0.02, 182.5];
   }
 
   // ---- 2階: 吹き抜けを囲む回廊（ガラスの手すり）、展望ラウンジ、ダイニング、書斎と星図、ブリッジ ----
@@ -1725,7 +1813,7 @@ ${lampGL}
     for (let sd = -1; sd <= 1; sd += 2) {
       sbox(mb, 2, sd * 18, y, 184, 1.3, 1.05, 14, BLACK, 11);
       mb.geo(G.box, mat(sd * 17.6, y + 1.2, 184, 0, 0, sd * 0.6, 0.06, 0.9, 13), [0.3, 0.9, 1.0], 8);
-      if (sd < 0) planter(mb, 2, sd * 26, y, 176, 1.0, 0);          // 右（+x）は船長室
+      if (sd < 0) planter(mb, 2, sd * 21.5, y, 162.5, 0.9, 0);        // 左舷天文台・バイオラボ入口わき（右 +x は船長室）
     }
     SK.warpHolo = [0, y + 4.7, 182];
   }
@@ -1788,9 +1876,11 @@ ${lampGL}
     fur(1, 'wardrobe', 47, y, 121.62, 0, { s: [1, 1.3, 1] }); fur(1, 'wardrobe', 49.05, y, 121.62, 0, { s: [1, 1.3, 1] });
     fur(1, 'dresser', 23.8, y, 121.56, 0);
     fur(1, 'plantFig', 53, y, 124, 0, { s: 1.2 }); fur(1, 'plantFig', 21, y, 168, 1, { s: 1.2 });
-    // 浴室: 洗面台・置き型の浴槽・マッサージ椅子・鉢植え
+    // 浴室: 洗面台・中に入れる置き型浴槽（お湯つき）・マッサージ椅子・鉢植え
     fur(1, 'vanity', -26, y, 121.6, 0, { s: 1.3 });
-    fur(1, 'bathtub', -28, y, 160, 0.25, { s: 1.15 });
+    fur(1, 'bathtub', -28, y, 160, 0.25, { s: 1.15 }, true);
+    poolW.geo(new THREE.CircleGeometry(1, 32), mat(-28, y + 0.56, 160, -H2, 0.25, 0, 0.86, 0.42, 1), [1, 1, 1], 1);
+    addWaterZone({ deck: 1, shape: 'cyl', x: -28, z: 160, r: 0.95, yBot: y + 0.14, yWat: y + 0.56, name: 'ロイヤル・バスタブ' });
     fur(1, 'massageChair', -50, y, 128, P * 0.75); fur(1, 'massageChair', -47.6, y, 126.6, P * 0.85);
     fur(1, 'plantPalm', -31.5, y, 122.6, 0, { s: 1.2 });
     // 2階 書斎: 机と画面、地球儀
@@ -1799,6 +1889,374 @@ ${lampGL}
       fur(2, 'desk', sd * 24, y, 158, 0); fur(2, 'officeChair', sd * 24, y, 158.9, P); fur(2, 'computer', sd * 24, y + 0.76, 158, 0, null, true);
       fur(2, 'globe', sd * 25.5, y, 129, sd);
     }
+  }
+
+  // ---- アクアリス号 豪華設備アップグレード ----
+  //  ドーム: 海上シャンパン・ガゼボ＆サンセットバー、ビーチ焚き火ラウンジ
+  //  1階:    美術館クリスタルギャラリー、植物園3段噴水アトリウム、2連床〜天井巨大サンゴ水槽、パティスリー＆シャンパンサロン、
+  //          ピアノ特設ステージ、フィンランド式シダーサウナ＆屋内温水プール、彫刻プロムナード、主寝室暖炉ラウンジ、格納庫管制・電源ポッド
+  //  2階:    モンテカルロ・カジノ（ルーレット・ポーカー・未来アーケード）、VIP個室ダイニング＆ワインギャラリー、
+  //          図書館リーディング・アルコーブ＆黄金天球儀、左舷・大型天文台＆太陽系オーラリー、未来メディカル再生ポッド＆水耕バイオラボ、
+  //          旗艦ブリッジ副官コマンドステーション＆ムード照明コンソール
+  SK.MOODS = [
+    { name: 'シャンパン・ラグジュアリー（標準暖色）', c: [1.00, 0.89, 0.74], k: 1.00 },
+    { name: 'サンセット・ローズ（夕映えラウンジ）',   c: [1.00, 0.68, 0.56], k: 0.94 },
+    { name: 'オーシャン・アクア（深海リゾート）',     c: [0.64, 0.92, 1.00], k: 0.92 },
+    { name: 'スターライト・ナイト（ムーディー夜景）', c: [0.68, 0.76, 1.00], k: 0.72 },
+  ];
+  SK.setMood = function (idx) {
+    const m = SK.MOODS[((idx || 0) % SK.MOODS.length + SK.MOODS.length) % SK.MOODS.length];
+    SU.lampTint.value.setRGB(m.c[0], m.c[1], m.c[2]);
+    SU.lampK.value = m.k;
+    return m;
+  };
+  function buildLuxuryFacilities(mb, glass, holo) {
+    const P = Math.PI, H2 = P / 2;
+    const CYAN = [0.28, 0.90, 1.0];
+
+    // =========================================================================
+    // 0. ガラスの球（海とビーチ）: 右舷の海上シャンパン・ガゼボ＆バー ＋ 焚き火ラウンジ
+    // =========================================================================
+    {
+      const GX = 32, GZ = 10, GY = 1.3;
+      // 砂浜(z=27.5)から海上ガゼボ(z=15.5)へのチーク桟橋と黄金手すり
+      sbox(mb, 0, GX, -3.5, 21.6, 3.4, 3.5 + GY, 11.8, TEAK, 7);
+      for (let z = 16.5; z <= 27.0; z += 3.5) for (let sd = -1; sd <= 1; sd += 2) {
+        const yb = floorY(GX + sd * 1.6, z);
+        mb.box(GX + sd * 1.6, (yb + GY) / 2, z, 0.34, Math.max(0.5, GY - yb), 0.34, WALNUT, 7);
+        mb.box(GX + sd * 1.55, GY + 0.48, z, 0.08, 0.95, 0.08, GOLD, 9);
+        mb.sph(GX + sd * 1.55, GY + 1.04, z, 0.24, 0.24, 0.24, WARM, 2);
+      }
+      for (let sd = -1; sd <= 1; sd += 2) {
+        mb.box(GX + sd * 1.55, GY + 0.94, 21.6, 0.10, 0.08, 11.4, GOLD, 9);
+        solid(0, GX + sd * 1.55 - 0.14, GX + sd * 1.55 + 0.14, GY, GY + 1.1, 15.8, 27.4);
+      }
+      // 半径 6.2m の円形水上パビリオン床＋水中ターコイズ光輪＋8本の黄金柱とリゾート屋根
+      const GR = 6.2;
+      mb.cyl(GX, GY - 0.35, GZ, GR * 2, 0.7, TEAK, 7);
+      mb.geo(ringOf(GR + 0.04, 0.09), mat(GX, GY, GZ, H2, 0, 0), GOLD, 9);
+      mb.geo(ringOf(GR + 0.25, 0.05), mat(GX, 0.08, GZ, H2, 0, 0), CYAN, 2);
+      solid(0, GX - GR + 0.6, GX + GR - 0.6, -4, GY, GZ - GR + 0.6, GZ + GR - 0.6);
+      for (let k = 0; k < 8; k++) {
+        const a = k / 8 * TAU + 0.39, px = GX + Math.cos(a) * (GR - 0.45), pz = GZ + Math.sin(a) * (GR - 0.45);
+        const yb = floorY(px, pz);
+        mb.cyl(px, (yb + GY) / 2, pz, 0.42, Math.max(1, GY - yb), WALNUT, 7, 0, 0, true);
+        mb.cyl(px, GY + 1.8, pz, 0.20, 3.6, GOLD, 9, 0, 0, true);
+        mb.sph(px, GY + 3.45, pz, 0.30, 0.30, 0.30, WARM, 2);
+        solid(0, px - 0.18, px + 0.18, GY, GY + 3.6, pz - 0.18, pz + 0.18);
+      }
+      mb.geo(G.cone, mat(GX, GY + 4.45, GZ, 0, 0, 0, (GR + 0.9) * 2, 1.75, (GR + 0.9) * 2), LINEN, 10);
+      mb.geo(ringOf(GR - 0.1, 0.10), mat(GX, GY + 3.6, GZ, H2, 0, 0), GOLD, 9);
+      mb.geo(ringOf(GR - 0.55, 0.05), mat(GX, GY + 3.55, GZ, H2, 0, 0), WARM, 2);
+      // 中央の光るオニキス円形バー＆バースツール6脚＆エスプレッソ＋海向きデイベッド
+      mb.cyl(GX, GY + 0.56, GZ, 3.2, 1.12, ONYX, 19);
+      mb.cyl(GX, GY + 1.15, GZ, 3.6, 0.08, BLACK, 11);
+      mb.geo(ringOf(1.82, 0.045), mat(GX, GY + 1.15, GZ, H2, 0, 0), GOLD, 9);
+      solid(0, GX - 1.8, GX + 1.8, GY, GY + 1.2, GZ - 1.8, GZ + 1.8);
+      fur(0, 'espresso', GX, GY + 1.20, GZ - 0.35, 0, { s: 0.95 }, true);
+      fur(0, 'vaseFlowers', GX, GY + 1.20, GZ + 0.45, 0.4, { s: 1.2 }, true);
+      for (let k = 0; k < 6; k++) {
+        const a = k / 6 * TAU + 0.25;
+        fur(0, 'barStool', GX + Math.sin(a) * 2.45, GY, GZ + Math.cos(a) * 2.45, a + P, { s: 1.1, pal: { chrome: [0.95, 0.74, 0.40, 9] } });
+      }
+      fur(0, 'chaise', GX - 3.6, GY, GZ - 2.6, -0.4);
+      fur(0, 'chaise', GX + 3.6, GY, GZ - 2.6, 0.4);
+      spot('bar', 0, GX, GY, GZ + 3.2, 3.5);
+      // 砂浜の焚き火ファイヤーピット・ラウンジ（x = 27.5, z = 31.2）
+      const FX = 27.5, FZ = 31.2, fy = floorY(FX, FZ);
+      mb.cyl(FX, fy + 0.22, FZ, 2.3, 0.44, [0.90, 0.88, 0.84], 18);
+      mb.geo(ringOf(1.16, 0.05), mat(FX, fy + 0.44, FZ, H2, 0, 0), GOLD, 9);
+      mb.cyl(FX, fy + 0.42, FZ, 1.5, 0.14, [1.0, 0.48, 0.14], 2);
+      mb.sph(FX, fy + 0.62, FZ, 0.75, 0.65, 0.75, [1.0, 0.68, 0.22], 2);
+      solid(0, FX - 1.2, FX + 1.2, fy, fy + 0.7, FZ - 1.2, FZ + 1.2);
+      for (let k = 0; k < 4; k++) {
+        const a = k * H2 + 0.4;
+        fur(0, 'armchair', FX + Math.sin(a) * 2.55, fy, FZ + Math.cos(a) * 2.55, a + P, { pal: { fabric: [0.95, 0.93, 0.88, 10] } });
+      }
+    }
+
+    // =========================================================================
+    // 1. 1階（y = FL1 = 2）: ギャラリー・植物園噴水・巨大水槽・パティスリー・ピアノ舞台・サウナ＆屋内プール・彫刻回廊・格納庫
+    // =========================================================================
+    let y = FL1;
+
+    // (1A) 左アトリウム翼（x = -45..-31, z = 45..60）: 美術＆希少鉱石ギャラリー
+    mb.box(-38, y + 0.012, 52.5, 13.5, 0.02, 14.5, [0.08, 0.10, 0.18], 10);
+    mb.geo(G.box, mat(-38, y + 0.025, 45.25, 0, 0, 0, 13.6, 0.014, 0.08), GOLD, 9);
+    mb.geo(G.box, mat(-38, y + 0.025, 59.75, 0, 0, 0, 13.6, 0.014, 0.08), GOLD, 9);
+    fur(1, 'armillary', -38, y, 52.5, 0.3, { s: 1.35 });
+    [[-43, 47], [-33, 47], [-43, 58], [-33, 58]].forEach(function (q, k) {
+      fur(1, 'displayVitrine', q[0], y, q[1], k * H2);
+    });
+    fur(1, 'bedBench', -38, y, 46.6, 0, { s: [1.4, 1, 1.1], pal: { fabric2: [VELVET_R[0], VELVET_R[1], VELVET_R[2], 10] } });
+    fur(1, 'bedBench', -38, y, 58.4, P, { s: [1.4, 1, 1.1], pal: { fabric2: [VELVET_R[0], VELVET_R[1], VELVET_R[2], 10] } });
+    fur(1, 'plantFig', -45.5, y, 52.5, 0, { s: 1.3 });
+
+    // (1B) 右アトリウム翼（x = +31..+46, z = 45..60）: 植物園コンサバトリー＆3段大理石噴水
+    fur(1, 'fountainTier', 38.5, y, 52.5, 0, { s: 1.25 });
+    [[32.5, 46.5], [44.5, 46.5], [32.5, 58.5], [44.5, 58.5]].forEach(function (q, k) {
+      fur(1, 'hydroPod', q[0], y, q[1], k * 0.8, { s: 1.05 });
+    });
+    fur(1, 'bedBench', 38.5, y, 46.2, 0, { s: [1.5, 1, 1.1], pal: { fabric2: [VELVET_T[0], VELVET_T[1], VELVET_T[2], 10] } });
+    fur(1, 'bedBench', 38.5, y, 58.8, P, { s: [1.5, 1, 1.1], pal: { fabric2: [VELVET_T[0], VELVET_T[1], VELVET_T[2], 10] } });
+    fur(1, 'plantPalm', 31.5, y, 52.5, 0.5, { s: 1.35 });
+    fur(1, 'plantPalm', 45.5, y, 52.5, 2.2, { s: 1.35 });
+    // 噴水の上を飾る黄金ボタニカル・アーチ
+    for (let k = 0; k < 4; k++) {
+      const a = k * H2 + 0.785;
+      mb.geo(ringOf(5.8, 0.08), mat(38.5, y + 0.6, 52.5, 0, a, 0), GOLD, 9);
+    }
+
+    // (1C) 受付横のムード照明コントロール卓（E で船内ライティング雰囲気を切替）
+    sbox(mb, 1, 21.8, y, 50, 0.85, 1.12, 0.85, BLACK, 11);
+    mb.box(21.8, y + 1.16, 50, 0.92, 0.05, 0.92, GOLD, 9);
+    mb.geo(G.box, mat(21.55, y + 1.32, 50, 0, 0, 0.45, 0.06, 0.48, 0.62), CYAN, 8);
+    spot('mood', 1, 20.2, y, 50, 2.8);
+
+    // (1D) エレベーター左右（x = ±14, z = 72）: 床から天井までそびえる巨大発光サンゴ水槽コラム（2基）
+    for (let sd = -1; sd <= 1; sd += 2) {
+      const ax = sd * 14, az = 72;
+      mb.cyl(ax, y + 0.45, az, 4.1, 0.90, MARBLE, 24);
+      mb.geo(ringOf(2.08, 0.08), mat(ax, y + 0.90, az, H2, 0, 0), GOLD, 9);
+      mb.cyl(ax, CE1 - 0.35, az, 4.1, 0.70, MARBLE, 24);
+      mb.geo(ringOf(2.08, 0.08), mat(ax, CE1 - 0.70, az, H2, 0, 0), GOLD, 9);
+      mb.geo(ringOf(1.78, 0.05), mat(ax, y + 1.0, az, H2, 0, 0), CYAN, 2);
+      mb.geo(ringOf(1.78, 0.05), mat(ax, CE1 - 0.8, az, H2, 0, 0), CYAN, 2);
+      // 透明な大型ガラス水槽の中: 底のアクアマリン水盤＋細い光の気泡柱＋色鮮やかなサンゴ礁・光る泡群
+      mb.geo(new THREE.CircleGeometry(1.78, 36), mat(ax, y + 0.92, az, -H2, 0, 0), [1, 1, 1], 14);
+      mb.cyl(ax, (y + 0.9 + CE1 - 0.7) / 2, az, 0.56, CE1 - y - 1.6, [0.14, 0.72, 0.84], 14);
+      mb.cyl(ax, y + 2.8, az, 1.35, 3.8, [0.76, 0.66, 0.52], 18, 0, 0, true);
+      const reef = [
+        [0.85, 1.5, 0.45, 0.95, 0.55, 0.85, [0.96, 0.42, 0.54]],
+        [-0.82, 2.2, 0.52, 0.90, 0.65, 0.90, [0.28, 0.86, 0.78]],
+        [0.45, 3.0, -0.82, 0.85, 0.75, 0.80, [0.98, 0.76, 0.28]],
+        [-0.65, 3.7, -0.68, 0.78, 0.60, 0.78, [0.72, 0.44, 0.94]],
+        [0.72, 4.4, 0.35, 0.68, 0.55, 0.68, [0.98, 0.52, 0.24]],
+        [-0.45, 5.1, 0.58, 0.58, 0.50, 0.58, [0.38, 0.92, 0.68]],
+      ];
+      reef.forEach(function (q) { mb.sph(ax + q[0], y + q[1], az + q[2], q[3], q[4], q[5], q[6], 3); });
+      for (let b = 0; b < 14; b++) {
+        const ba = b * 2.1, br = 0.55 + (b % 3) * 0.32, by = y + 1.5 + b * 0.44;
+        mb.sph(ax + Math.cos(ba) * br, by, az + Math.sin(ba) * br, 0.14, 0.14, 0.14, CYAN, 2);
+      }
+      glass.geo(new THREE.CylinderGeometry(1.82, 1.82, CE1 - y - 1.6, 36, 1, true), mat(ax, (y + 0.9 + CE1 - 0.7) / 2, az), [1, 1, 1], 0);
+      solid(1, ax - 2.1, ax + 2.1, y, CE1, az - 2.1, az + 2.1);
+    }
+
+    // (1E) 左プロムナード（x = -30..-18, z = 65..80）: グルメ・パティスリー＆シャンパンカフェサロン
+    mb.box(-24, y + 0.012, 72.5, 12.2, 0.02, 14.5, [0.16, 0.12, 0.14], 10);
+    fur(1, 'pastryCase', -28.6, y, 72.5, H2, { s: 1.12 });
+    fur(1, 'espresso', -28.6, y + 0.96, 75.0, H2, { s: 0.95 }, true);
+    [68.0, 72.5, 77.0].forEach(function (cz, k) {
+      fur(1, 'roundDining', -21.8, y, cz, 0, { s: 0.78 });
+      fur(1, 'vaseFlowers', -21.8, y + 0.60, cz, k, { s: 0.9 }, true);
+      fur(1, 'diningChair', -23.0, y, cz, H2, { pal: { fabric: [VELVET_R[0], VELVET_R[1], VELVET_R[2], 10] } });
+      fur(1, 'diningChair', -20.6, y, cz, -H2, { pal: { fabric: [VELVET_R[0], VELVET_R[1], VELVET_R[2], 10] } });
+      fur(1, 'pendant', -21.8, y + 3.4, cz, 0, { s: 1.1 }, true);
+      mb.cyl(-21.8, (y + 3.4 + CE1) / 2, cz, 0.014, CE1 - y - 3.4, GOLD, 9, 0, 0, true);
+    });
+
+    // (1F) グランドピアノ特設コンサートステージ（x = 24, z = 84）
+    mb.cyl(24, y + 0.02, 84, 6.8, 0.04, BLACK, 11);
+    mb.geo(ringOf(3.42, 0.05), mat(24, y + 0.04, 84, H2, 0, 0), GOLD, 9);
+    mb.geo(ringOf(3.2, 0.06), mat(24, CE1 - 1.1, 84, H2, 0, 0), GOLD, 9);
+    mb.geo(ringOf(3.05, 0.03), mat(24, CE1 - 1.15, 84, H2, 0, 0), WARM, 2);
+    sbox(mb, 1, 24, y, 87.6, 5.4, 3.6, 0.25, WALNUT, 7);
+    mb.box(24, y + 3.65, 87.6, 5.5, 0.08, 0.30, GOLD, 9);
+    fur(1, 'artFrame', 24, y + 2.1, 87.45, P, { s: [3.2, 1.9, 1], pal: ART, ao: 0.1 }, true);
+    spot('piano', 1, 24, y, 80.5, 3.2);
+
+    // (1G) 右舷ラグジュアリー・ウェルネススパ（x = 45..58, z = 84..116）: フィンランド式シダーサウナ＆屋内温水プール
+    // フィンランド式シダーサウナ（x = 50..57.5, z = 84.5..92.5）
+    sbox(mb, 1, 57.4, y, 88.5, 0.25, 3.6, 8.0, TEAK, 7);
+    sbox(mb, 1, 53.7, y, 84.5, 7.4, 3.6, 0.25, TEAK, 7);
+    sbox(mb, 1, 53.7, y, 92.5, 7.4, 3.6, 0.25, TEAK, 7);
+    mb.box(53.7, y + 3.65, 88.5, 7.6, 0.22, 8.2, TEAK, 7);
+    mb.box(53.7, y + 3.52, 88.5, 6.8, 0.04, 7.2, [1.0, 0.72, 0.36], 2);
+    // 前面パノラマガラス壁（細い金の枠＋クリアガラスで外から赤い熱石ストーブと木製ベンチが見える。戸口 z = 87.2..89.8）
+    for (const pz of [84.6, 87.2, 89.8, 92.4]) sbox(mb, 1, 50.0, y, pz, 0.14, 3.6, 0.14, GOLD, 9);
+    mb.box(50.0, y + 0.08, 85.9, 0.14, 0.16, 2.6, GOLD, 9);
+    mb.box(50.0, y + 3.52, 85.9, 0.14, 0.16, 2.6, GOLD, 9);
+    mb.box(50.0, y + 0.08, 91.1, 0.14, 0.16, 2.6, GOLD, 9);
+    mb.box(50.0, y + 3.52, 91.1, 0.14, 0.16, 2.6, GOLD, 9);
+    mb.box(50.0, y + 3.52, 88.5, 0.14, 0.16, 2.6, GOLD, 9);
+    solid(1, 49.9, 50.1, y, y + 3.6, 84.55, 87.2);
+    solid(1, 49.9, 50.1, y, y + 3.6, 89.8, 92.45);
+    glass.quad([50.0, y + 0.16, 84.66], [50.0, y + 0.16, 87.14], [50.0, y + 3.44, 87.14], [50.0, y + 3.44, 84.66], [1, 1, 1], 0, [-1, 0, 0]);
+    glass.quad([50.0, y + 0.16, 89.86], [50.0, y + 0.16, 92.34], [50.0, y + 3.44, 92.34], [50.0, y + 3.44, 89.86], [1, 1, 1], 0, [-1, 0, 0]);
+    // 2段シダーベンチ＆熱石サウナストーブ
+    sbox(mb, 1, 56.4, y, 88.5, 1.3, 1.05, 7.2, TEAK, 7);
+    sbox(mb, 1, 55.2, y, 88.5, 1.1, 0.52, 7.2, TEAK, 7);
+    fur(1, 'saunaStove', 52.0, y, 85.9, 0.4, { s: 1.15 });
+    spot('sauna', 1, 52.6, y, 88.6, 3.6);
+    // 屋内温水リラクゼーションプール（x = 46..56, z = 96..113。水深約1.0m・階段で歩いて入って泳げるインフィニティプール！）
+    const PX = 51.0, PZ = 104.5, PW = 9.2, PL = 15.6, PH = 1.12, PWY = 1.04;
+    // 外周の大理石プール壁（西 -x 側の階段口 z = 98.0..100.8 だけ空けて歩きやすく）
+    sbox(mb, 1, PX, y, PZ - PL / 2 + 0.4, PW, PH, 0.8, MARBLE, 24);
+    sbox(mb, 1, PX, y, PZ + PL / 2 - 0.4, PW, PH, 0.8, MARBLE, 24);
+    sbox(mb, 1, PX + PW / 2 - 0.4, y, PZ, 0.8, PH, PL - 1.6, MARBLE, 24);
+    // 西側の壁を階段口の上下に分割（z = 97.5..98.0 と z = 100.8..111.5）
+    sbox(mb, 1, PX - PW / 2 + 0.4, y, 97.75, 0.8, PH, 0.5, MARBLE, 24);
+    sbox(mb, 1, PX - PW / 2 + 0.4, y, 106.15, 0.8, PH, 10.7, MARBLE, 24);
+    // 階段口（外側2段＋縁踊り場＋水中2段でスムーズに水の中へ降りられる）
+    sbox(mb, 1, PX - PW / 2 - 0.65, y, 99.4, 0.7, 0.40, 2.8, MARBLE, 24);
+    sbox(mb, 1, PX - PW / 2 - 0.05, y, 99.4, 0.5, 0.78, 2.8, MARBLE, 24);
+    sbox(mb, 1, PX - PW / 2 + 0.40, y, 99.4, 0.8, 0.96, 2.8, MARBLE, 24);
+    sbox(mb, 1, PX - PW / 2 + 1.15, y, 99.4, 0.7, 0.64, 2.8, [0.42, 0.78, 0.88], 24);
+    sbox(mb, 1, PX - PW / 2 + 1.85, y, 99.4, 0.7, 0.32, 2.8, [0.42, 0.78, 0.88], 24);
+    // プール底のターコイズ大理石＆水中LED光輪＆金の縁
+    mb.box(PX, y + 0.03, PZ, PW - 1.5, 0.06, PL - 1.5, [0.30, 0.70, 0.82], 24);
+    mb.box(PX, y + 0.48, PZ - PL / 2 + 0.82, PW - 1.6, 0.06, 0.05, CYAN, 2);
+    mb.box(PX, y + 0.48, PZ + PL / 2 - 0.82, PW - 1.6, 0.06, 0.05, CYAN, 2);
+    mb.box(PX + PW / 2 - 0.82, y + 0.48, PZ, 0.05, 0.06, PL - 1.6, CYAN, 2);
+    mb.box(PX, y + PH + 0.02, PZ - PL / 2 + 0.04, PW + 0.1, 0.05, 0.08, GOLD, 9);
+    mb.box(PX, y + PH + 0.02, PZ + PL / 2 - 0.04, PW + 0.1, 0.05, 0.08, GOLD, 9);
+    mb.box(PX + PW / 2 - 0.04, y + PH + 0.02, PZ, 0.08, 0.05, PL, GOLD, 9);
+    // 半透明の揺らめく温水プール水面（中央のブロック判定なし＝自由に泳げる！）
+    poolW.geo(new THREE.PlaneGeometry(PW - 1.5, PL - 1.5), mat(PX, y + PWY, PZ, -H2, 0, 0), [1, 1, 1], 0);
+    addWaterZone({ deck: 1, shape: 'box', x0: PX - PW / 2 + 0.75, x1: PX + PW / 2 - 0.75, z0: PZ - PL / 2 + 0.75, z1: PZ + PL / 2 - 0.75, yBot: y + 0.06, yWat: y + PWY, name: '屋内温水プール' });
+    // プールサイドの金手すり＆寝椅子3脚＆ヤシ
+    for (const dz of [-1.45, 1.45]) mb.geo(new THREE.TorusGeometry(0.45, 0.03, 8, 20, P), mat(PX - PW / 2 + 0.4, y + PH, 99.4 + dz, 0, H2, 0), GOLD, 9);
+    [98.5, 104.5, 110.5].forEach(function (cz) { fur(1, 'chaise', 43.2, y, cz, H2); });
+    fur(1, 'plantPalm', 44.5, y, 95.5, 0.3, { s: 1.3 });
+    fur(1, 'plantPalm', 44.5, y, 114.0, 1.8, { s: 1.3 });
+
+    // (1H) 1階中央50mギャラリー回廊（|x| < 18, z = 122..170）: スターライト彫刻プロムナード
+    [128, 140, 152, 164].forEach(function (gz) {
+      mb.box(0, CE1 - 0.35, gz, 35.4, 0.32, 0.35, GOLD, 9);
+      mb.box(0, CE1 - 0.54, gz, 34.0, 0.06, 0.14, WARM, 2);
+      for (let sd = -1; sd <= 1; sd += 2) {
+        mb.box(sd * 17.5, y + 4.0, gz, 0.34, CE1 - y, 0.38, GOLD, 9);
+      }
+    });
+    for (let sd = -1; sd <= 1; sd += 2) {
+      fur(1, 'displayVitrine', sd * 13.0, y, 130, sd < 0 ? H2 : -H2);
+      fur(1, 'displayVitrine', sd * 13.0, y, 162, sd < 0 ? H2 : -H2);
+      fur(1, 'artFrame', sd * 17.64, y + 4.2, 134, sd < 0 ? H2 : -H2, { s: [3.2, 2.2, 1], pal: ART, ao: 0.1 }, true);
+      fur(1, 'artFrame', sd * 17.64, y + 4.2, 158, sd < 0 ? H2 : -H2, { s: [3.2, 2.2, 1], pal: ART, ao: 0.1 }, true);
+    }
+
+    // (1I) 1階 主寝室＆ロイヤル浴室のさらなる豪華化
+    chandelier(mb, 40, CE1, 6.9, 148, 2.1);
+    // 主寝室 窓辺の暖炉プライベートラウンジ
+    fur(1, 'fireplace', 56.5, y, 146, -H2, { s: 1.25 });
+    fur(1, 'rug', 52.8, y, 146, H2, { s: [1.8, 1, 2.2] }, true);
+    fur(1, 'chesterfield', 50.8, y, 146, H2);
+    fur(1, 'coffeeTable', 53.3, y, 146, H2);
+    fur(1, 'floorMirror', 46.8, y, 124.2, 0.3, { s: 1.2 });
+    fur(1, 'bedBench', 48.0, y, 128.0, 0, { s: 1.2 });
+    // ロイヤル浴室: 禅の噴水・レインシャワー・スチームサウナコーナー
+    fur(1, 'fountainTier', -48.0, y, 162.0, 0, { s: 0.78 });
+    fur(1, 'shower', -22.2, y, 154.0, H2, { s: 1.2 });
+    fur(1, 'saunaStove', -53.5, y, 145.0, H2, { s: 1.1 });
+    sbox(mb, 1, -55.8, y, 145.0, 1.2, 0.55, 6.2, TEAK, 7);
+
+    // (1J) 1階 格納庫のハイテク整備設備（採掘艦の翼幅 |x| < 24 の外側へ配置）
+    for (let sd = -1; sd <= 1; sd += 2) {
+      fur(1, 'commandChair', sd * 27.5, y, 184.5, sd > 0 ? -H2 : H2, { s: 1.05 });
+      [194, 202].forEach(function (cz) {
+        mb.cyl(sd * 30.0, y + 1.4, cz, 2.2, 2.8, [0.20, 0.24, 0.30], 6);
+        mb.cyl(sd * 30.0, y + 1.4, cz, 1.5, 2.3, CYAN, 2);
+        mb.geo(ringOf(1.16, 0.08), mat(sd * 30.0, y + 2.75, cz, H2, 0, 0), GOLD, 9);
+        solid(1, sd * 30.0 - 1.2, sd * 30.0 + 1.2, y, y + 2.9, cz - 1.2, cz + 1.2);
+      });
+    }
+    [188, 206].forEach(function (gz) {
+      mb.box(0, CE1 - 0.55, gz, 46, 0.45, 0.65, [0.22, 0.24, 0.28], 6);
+      mb.box(0, CE1 - 0.82, gz, 42, 0.08, 0.16, [1.0, 0.72, 0.18], 2);
+    });
+
+    // =========================================================================
+    // 2. 2階（y = FL2 = 11）: カジノ・VIPダイニング・図書館・天文台・メディカル＆水耕ラボ・旗艦ブリッジ
+    //    ※ tests/cabins.test.cjs 準拠: 個室12室(|x|>44, z=102..162)・船長室(x>24, z=162..194)・導線・外板マージン完全保持
+    // =========================================================================
+    y = FL2;
+
+    // (2A) 2階左舷 モンテカルロ・カジノ＆VIPゲームクラブ（x = -47..-21, z = 63..86）
+    mb.box(-34.5, y + 0.012, 75.0, 27.5, 0.02, 23.0, [0.16, 0.05, 0.08], 10);
+    fur(2, 'rouletteTable', -42.6, y, 79.5, H2, { s: 1.08 });
+    fur(2, 'pendant', -42.6, y + 3.5, 79.5, 0, { s: 1.3 }, true);
+    mb.cyl(-42.6, (y + 3.5 + CE2) / 2, 79.5, 0.014, CE2 - y - 3.5, GOLD, 9, 0, 0, true);
+    spot('roulette', 2, -40.4, y, 79.5, 3.0);
+    fur(2, 'pokerTable', -31.5, y, 67.6, 0, { s: 1.08 });
+    fur(2, 'pendant', -31.5, y + 3.5, 67.6, 0, { s: 1.3 }, true);
+    mb.cyl(-31.5, (y + 3.5 + CE2) / 2, 67.6, 0.014, CE2 - y - 3.5, GOLD, 9, 0, 0, true);
+    for (let k = 0; k < 5; k++) {
+      const a = -P * 0.36 + P * 0.72 * k / 4;
+      fur(2, 'barStool', -31.5 + Math.sin(a) * 1.65, y, 67.1 + Math.cos(a) * 1.65, a + P, { s: 1.0, pal: { chrome: [0.95, 0.74, 0.40, 9] } });
+    }
+    fur(2, 'arcadePod', -45.2, y, 67.2, H2, { s: 1.05 });
+    fur(2, 'arcadePod', -45.2, y, 71.0, H2, { s: 1.05 });
+    chandelier(mb, -31.5, CE2, 15.6, 77.0, 1.7);
+
+    // (2B) 2階 グランドダイニング拡充（VIP円卓4ブース・パティスリーカウンター・ソムリエワインギャラリー）
+    [[15, 92], [15, 107], [-15, 92], [-15, 107]].forEach(function (q, idx) {
+      fur(2, 'roundDining', q[0], y, q[1], 0, { s: 1.05 });
+      fur(2, 'vaseFlowers', q[0], y + 0.78, q[1], idx, { s: 1.15 }, true);
+      for (let k = 0; k < 4; k++) {
+        const a = k * H2 + 0.785;
+        fur(2, 'diningChair', q[0] + Math.sin(a) * 1.15, y, q[1] + Math.cos(a) * 1.15, a + P, { pal: { fabric: [VELVET_R[0], VELVET_R[1], VELVET_R[2], 10] } });
+      }
+      fur(2, 'chandelierS', q[0], y + 5.2, q[1], 0, { s: 1.25 }, true);
+      mb.cyl(q[0], (y + 5.2 + CE2) / 2, q[1], 0.03, CE2 - y - 5.2, GOLD, 9, 0, 0, true);
+    });
+    fur(2, 'pastryCase', -24.5, y, 99.5, H2, { s: 1.15 });
+    for (let k = 0; k < 4; k++) fur(2, 'wineRack', 24.5, y, 97.5 + k * 1.35, -H2, { s: 1.1 });
+
+    // (2C) 2階 中央大図書館＆星図アトリウム（|x| < 42, z = 122..160。通路と個室扉 |x|=44 を広く確保）
+    for (let sd = -1; sd <= 1; sd += 2) {
+      fur(2, 'armillary', sd * 13.5, y, 145, sd * 0.4, { s: 1.25 });
+      [131, 155].forEach(function (lz) {
+        fur(2, 'rug', sd * 17.5, y, lz, 0, { s: [1.9, 1, 1.6] }, true);
+        fur(2, 'chesterfield', sd * 19.5, y, lz, sd > 0 ? -H2 : H2);
+        fur(2, 'coffeeTable', sd * 16.8, y, lz, H2);
+        fur(2, 'standLamp', sd * 20.0, y, lz + 2.0, 0);
+      });
+    }
+
+    // (2D) 2階左舷 大型天文台＆未来メディカル・水耕バイオラボ（x = -46..-22, z = 164..190、船長室の向かい！）
+    //  前方（z = 178..190）: 大型天文台＆太陽系ホログラム・オーラリー
+    const OX = -34.0, OZ = 184.0;
+    mb.cyl(OX, y + 0.12, OZ, 10.6, 0.24, [0.06, 0.09, 0.18], 10);
+    mb.geo(ringOf(5.32, 0.07), mat(OX, y + 0.24, OZ, H2, 0, 0), GOLD, 9);
+    mb.geo(ringOf(5.05, 0.03), mat(OX, y + 0.26, OZ, H2, 0, 0), CYAN, 2);
+    fur(2, 'astroTelescope', OX, y + 0.24, OZ + 0.6, -0.75, { s: 1.35 });
+    spot('scope', 2, OX + 2.6, y, OZ - 1.8, 3.6);
+    // 太陽系オーラリー台座（浮遊する太陽＆惑星リングは buildHolos / updateHolos で回転アニメーション）
+    mb.cyl(-25.8, y + 0.48, 184.0, 3.2, 0.96, BLACK, 11);
+    mb.geo(ringOf(1.62, 0.06), mat(-25.8, y + 0.96, 184.0, H2, 0, 0), GOLD, 9);
+    mb.geo(ringOf(1.38, 0.03), mat(-25.8, y + 1.00, 184.0, H2, 0, 0), CYAN, 2);
+    solid(2, -27.4, -24.2, y, y + 1.0, 182.4, 185.6);
+    SK.orreryHolo = [-25.8, y + 2.6, 184.0];
+    fur(2, 'chaise', -41.5, y, 180.5, -0.8);
+    fur(2, 'chaise', -41.5, y, 187.2, -1.1);
+    fur(2, 'sideTable', -41.2, y, 183.8, 0);
+    fur(2, 'armillary', -25.2, y, 189.2, 0.5, { s: 1.15 });
+
+    //  後方（z = 164..176）: 未来メディカル再生ポッド＆縦型水耕栽培バイオラボ
+    mb.box(-34.0, y + 0.012, 170.0, 20.5, 0.02, 11.8, MARBLE, 24);
+    for (const sz of [164.1, 175.9]) mb.box(-34.0, y + 0.03, sz, 20.6, 0.03, 0.08, CYAN, 2);
+    fur(2, 'medPod', -30.0, y, 168.4, 0, { s: 1.08 });
+    fur(2, 'medPod', -36.0, y, 168.4, 0, { s: 1.08 });
+    SK.medScanPos = [[-30.0, y + 1.05, 168.4], [-36.0, y + 1.05, 168.4]];
+    spot('medpod', 2, -33.0, y, 172.2, 3.6);
+    [[-42.2, 166.0], [-42.2, 170.0], [-42.2, 174.0], [-25.0, 166.2]].forEach(function (q, k) {
+      fur(2, 'hydroPod', q[0], y, q[1], k * 0.7, { s: 1.05 });
+    });
+    fur(2, 'commandChair', -25.8, y, 172.5, -H2, { s: 1.0 });
+
+    // (2E) 2階 旗艦コマンドブリッジ拡充（副官コマンドステーション2基・戦術ホロ台座・ムード照明制御卓）
+    fur(2, 'commandChair', -6.8, y, 202.2, 0.22, { s: 1.12 });
+    fur(2, 'commandChair',  6.8, y, 202.2, -0.22, { s: 1.12 });
+    for (let sd = -1; sd <= 1; sd += 2) {
+      mb.cyl(sd * 9.5, y + 0.50, 193.5, 2.2, 1.0, BLACK, 11);
+      mb.geo(ringOf(1.12, 0.05), mat(sd * 9.5, y + 1.00, 193.5, H2, 0, 0), GOLD, 9);
+      mb.geo(ringOf(0.92, 0.025), mat(sd * 9.5, y + 1.04, 193.5, H2, 0, 0), CYAN, 2);
+      holo.geo(G.sph, mat(sd * 9.5, y + 1.95, 193.5, 0, 0, 0, 1.15, 1.15, 1.15), sd < 0 ? CYAN : [1.0, 0.78, 0.35], 0);
+      holo.geo(G.ring, mat(sd * 9.5, y + 1.95, 193.5, 1.1, sd * 0.5, 0, 1.7, 1.7, 1.7), CYAN, 0);
+      solid(2, sd * 9.5 - 1.15, sd * 9.5 + 1.15, y, y + 1.1, 192.35, 194.65);
+    }
+    spot('mood', 2, -16.0, y, 184.0, 3.0);
   }
 
   // ================= 乗員の個室（2階の両わきに6室ずつ）と、船長室（2階の右の前。ブリッジのとなり） =================
@@ -1867,38 +2325,35 @@ ${lampGL}
       solid(2, sd * xa, sd * Math.min(xb, xIn(FL2 + 1, z) + 0.3), FL2, CE2, z - t / 2, z + t / 2);
     }
     const newRoom = function (id, name, x0, x1, z0, z1) {
-      R = { id: id, name: name, deck: 2, x0: x0, x1: x1, z0: z0, z1: z1, cx: (x0 + x1) / 2, cz: (z0 + z1) / 2, mb: new MB(), fb: COL.FURN ? new COL.FURN.Bag(COL.FURN.PAL_SHIP, 'sty') : null, doors: [],
+      R = { id: id, name: name, deck: 2, x0: x0, x1: x1, z0: z0, z1: z1, cx: (x0 + x1) / 2, cz: (z0 + z1) / 2, mb: new MB(), pw: new MB(), fb: COL.FURN ? new COL.FURN.Bag(COL.FURN.PAL_SHIP, 'sty') : null, doors: [],
             holos: [] };                                  // holos: トイレの上のホログラムのクラゲ [トイレの前の床の点, 向き, 天井の高さ]（roomMeshes で付ける）
       SK.rooms.push(R);
       return R;
     };
     const pal3 = function (c, st) { return [c[0], c[1], c[2], st || 10]; };
 
-    // 丸い当たり判定（箱を3つ重ねて円に近づける）
-    const discSolid = function (cx, cz, r, y0, y1) {
-      const a = r * 0.866, b = r * 0.5, c = r * 0.707;
-      solid(2, cx - a, cx + a, y0, y1, cz - b, cz + b);
-      solid(2, cx - b, cx + b, y0, y1, cz - a, cz + a);
-      solid(2, cx - c, cx + c, y0, y1, cz - c, cz + c);
-    };
-    // 大きな丸いジャグジー（直径 5.2m）: 大理石の段と縁・金の輪・光る湯・水ぎわの青い光・金の手すり・湯の出口・巻いたタオルと鉢
+    // 大きな丸いジャグジー（直径 5.2m。中は空洞で金の手すりの間から歩いて入れる！）
     function jacuzzi(m, cx, cz) {
-      const RO = 2.6, RI = 2.22, RS = 3.05, H = 0.62, WY = 0.5, SEG = 96, CHROME = [0.90, 0.90, 0.92];
-      m.geo(new THREE.CylinderGeometry(RS, RS, 0.2, SEG), mat(cx, y + 0.1, cz), MARBLE, 24);
-      m.geo(ringOf(RS, 0.03), mat(cx, y + 0.2, cz, Math.PI / 2, 0, 0), GOLD, 9);
-      m.geo(new THREE.CylinderGeometry(RO, RO, H - 0.2, SEG, 1, true), mat(cx, y + 0.2 + (H - 0.2) / 2, cz), MARBLE, 24);
+      const RO = 2.6, RI = 2.22, RS = 3.05, H = 0.72, WY = 0.64, SEG = 72, CHROME = [0.90, 0.90, 0.92];
+      // 外周ステップリング（中は沈み込んで水深 0.59m）
+      m.geo(new THREE.CylinderGeometry(RS, RS, 0.22, SEG, 1, true), mat(cx, y + 0.11, cz), MARBLE, 24);
+      m.geo(new THREE.RingGeometry(RO, RS, SEG, 1), mat(cx, y + 0.22, cz, -Math.PI / 2, 0, 0), MARBLE, 24);
+      m.geo(ringOf(RS, 0.03), mat(cx, y + 0.22, cz, Math.PI / 2, 0, 0), GOLD, 9);
+      m.geo(new THREE.CylinderGeometry(RO, RO, H - 0.22, SEG, 1, true), mat(cx, y + 0.22 + (H - 0.22) / 2, cz), MARBLE, 24);
       m.geo(new THREE.RingGeometry(RI, RO, SEG, 1), mat(cx, y + H, cz, -Math.PI / 2, 0, 0), MARBLE, 24);
       m.geo(ringOf(RO, 0.035), mat(cx, y + H, cz, Math.PI / 2, 0, 0), GOLD, 9);
       m.geo(ringOf((RI + RO) / 2, 0.018), mat(cx, y + H + 0.004, cz, Math.PI / 2, 0, 0), GOLD, 9);
-      // 内側の壁（水面から縁まで。内向きの面）と、水ぎわの青い光の帯
+      // 内側の壁（底から縁まで。内向きの面）と、水色のタイルの底・水ぎわの青い光の帯
       for (let k = 0; k < SEG; k++) {
         const a0 = k / SEG * TAU, a1 = (k + 1) / SEG * TAU, am = (a0 + a1) / 2;
         const p = function (a, yy) { return [cx + Math.cos(a) * RI, yy, cz + Math.sin(a) * RI]; };
-        m.quad(p(a0, y + WY - 0.05), p(a1, y + WY - 0.05), p(a1, y + H), p(a0, y + H), MARBLE, 24, [-Math.cos(am), 0, -Math.sin(am)]);
+        m.quad(p(a0, y + 0.05), p(a1, y + 0.05), p(a1, y + H), p(a0, y + H), [0.36, 0.70, 0.82], 24, [-Math.cos(am), 0, -Math.sin(am)]);
       }
-      m.geo(ringOf(RI - 0.012, 0.014), mat(cx, y + WY + 0.035, cz, Math.PI / 2, 0, 0), [0.45, 0.85, 1.0], 2);
-      m.geo(new THREE.CircleGeometry(RI, SEG), mat(cx, y + WY, cz, -Math.PI / 2, 0, 0), [1, 1, 1], 14);
-      // 入る所の金の手すり（部屋の側）と、窓の側の湯の出口
+      m.geo(new THREE.CircleGeometry(RI, SEG), mat(cx, y + 0.05, cz, -Math.PI / 2, 0, 0), [0.34, 0.72, 0.84], 24);
+      m.geo(ringOf(RI - 0.012, 0.018), mat(cx, y + 0.34, cz, Math.PI / 2, 0, 0), [0.45, 0.85, 1.0], 2);
+      // 半透明の泡立つ湯（部屋といっしょに表示切替）
+      if (R && R.pw) R.pw.geo(new THREE.CircleGeometry(RI - 0.01, SEG), mat(cx, y + WY, cz, -Math.PI / 2, 0, 0), [1, 1, 1], 1);
+      // 入る所の金の手すり（部屋の側 -x）と、窓の側の湯の出口
       for (const s of [-1, 1]) m.geo(new THREE.TorusGeometry(0.32, 0.022, 8, 20, Math.PI), mat(cx - RO + 0.19, y + H, cz + s * 0.75, 0, Math.PI / 2, 0), GOLD, 9);
       m.box(cx + RO - 0.12, y + H + 0.08, cz, 0.3, 0.16, 0.7, CHROME, 12);
       m.box(cx + RO - 0.3, y + H + 0.02, cz, 0.08, 0.05, 0.6, [0.45, 0.85, 1.0], 2);
@@ -1914,8 +2369,14 @@ ${lampGL}
         m.cyl(x, y + H + 0.06 + i * 0.02, z, 0.07, 0.12 + i * 0.04, [0.96, 0.94, 0.88], 4);
         m.cyl(x, y + H + 0.13 + i * 0.04, z, 0.03, 0.03, WARM, 2);
       }
-      discSolid(cx, cz, RS, y, y + 0.2);
-      discSolid(cx, cz, RO, y, y + 0.95);
+      // 当たり判定: 入口（-x 側）は開けて、外周リムのみ空洞リングで配置（全ブロックが r <= RO の内側＝外板の内側）
+      for (let k = 0; k < 14; k++) {
+        const a = (k + 0.5) / 14 * TAU;
+        if (Math.cos(a) < -0.68) continue;
+        const rx = cx + Math.cos(a) * 2.38, rz = cz + Math.sin(a) * 2.38;
+        solid(2, rx - 0.20, rx + 0.20, y, y + H, rz - 0.20, rz + 0.20);
+      }
+      addWaterZone({ deck: 2, shape: 'cyl', x: cx, z: cz, r: RI - 0.04, yBot: y + 0.05, yWat: y + WY, name: '船長室ジャグジー' });
     }
 
     // ---- 個室 1つ（sd: 右 +1 / 左 -1、k: 後ろから何番目） ----
@@ -2159,8 +2620,9 @@ ${lampGL}
       const g = new THREE.Group();
       if (r.mb.p.length) g.add(new THREE.Mesh(r.mb.build(), mats.main));
       if (r.fb && r.fb.count()) g.add(new THREE.Mesh(r.fb.build(), mats.main));
+      if (r.pw && r.pw.p.length) { const pm = new THREE.Mesh(r.pw.build(), mats.poolWater); pm.renderOrder = 3; g.add(pm); }
       g.visible = false;
-      root.add(g); r.grp = g; r.mb = null; r.fb = null;
+      root.add(g); r.grp = g; r.mb = null; r.fb = null; r.pw = null;
       // トイレの上、天井のすぐ下のホログラムのクラゲ（部屋といっしょに見せる・隠す）
       if (COL.HOLOJELLY) r.holos.forEach(function (h, i) { COL.HOLOJELLY.add(g, [h[0][0], h[0][1] + h[2] - 0.005, h[0][2]], h[1], (SK.rooms.indexOf(r) * 0.37 + i * 0.5) % 1); });
     });
@@ -2257,26 +2719,119 @@ ${lampGL}
     ext.sph(0, bodyYB(Z_BOW - 1) , Z_BOW + 0.3, 0.8, 0.8, 0.8, [1, 1, 1], 2);
     ext.sph(0, SYC, Z_STERN - 0.4, 0.8, 0.8, 0.8, [1, 1, 1], 2);
   }
+  // ================= 大型重採掘艦（Blender 生成 js/craft_data.js） =================
+  const CRAFT_PAL = {
+    hull:       { c: [0.93, 0.95, 0.98], sty: 3,  id: 0, em: 0 },
+    armor:      { c: [0.22, 0.26, 0.33], sty: 6,  id: 1, em: 0 },
+    dark:       { c: [0.07, 0.08, 0.11], sty: 6,  id: 2, em: 0 },
+    accent:     { c: [0.96, 0.48, 0.09], sty: 3,  id: 3, em: 0 },
+    gold:       { c: [0.95, 0.74, 0.40], sty: 9,  id: 4, em: 0 },
+    chrome:     { c: [0.90, 0.92, 0.96], sty: 12, id: 5, em: 0 },
+    glass:      { c: [0.04, 0.15, 0.30], sty: 11, id: 6, em: 0 },
+    glow_cyan:  { c: [0.30, 0.94, 1.00], sty: 2,  id: 7, em: 1 },
+    glow_amber: { c: [1.00, 0.62, 0.14], sty: 2,  id: 8, em: 1 },
+    glow_red:   { c: [1.00, 0.14, 0.10], sty: 2,  id: 9, em: 1 },
+    glow_green: { c: [0.12, 1.00, 0.34], sty: 2,  id: 9, em: 1 },
+  };
+  const CRAFT_ANCHORS_DEF = {
+    beamL: [-3.25, 2.75, 18.85], beamR: [3.25, 2.75, 18.85], beamC: [0.0, 1.95, 17.55],
+    gunL1: [-13.55, 2.50, 7.20], gunL2: [-14.35, 2.50, 6.80], gunR1: [13.55, 2.50, 7.20], gunR2: [14.35, 2.50, 6.80],
+    engInL: [-3.15, 3.25, -16.85], engInR: [3.15, 3.25, -16.85], engOutL: [-9.65, 3.35, -14.70], engOutR: [9.65, 3.35, -14.70],
+  };
+  SK.CRAFT_ANCHORS = (window.COL_CRAFT_DATA && window.COL_CRAFT_DATA.a) || CRAFT_ANCHORS_DEF;
+  function decodeCraftBytes(s) {
+    if (typeof atob === 'function') {
+      const bin = atob(s), u = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+      return u.buffer;
+    }
+    const buf = Buffer.from(s, 'base64');
+    return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+  }
+  let craftRaw = null;
+  function getCraftRaw() {
+    if (craftRaw) return craftRaw;
+    const d = window.COL_CRAFT_DATA;
+    if (!d) return null;
+    const qp = new Int16Array(decodeCraftBytes(d.p)), qn = new Int8Array(decodeCraftBytes(d.n));
+    const n = qp.length / 3, P = new Float32Array(n * 3), N = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) {
+      P[i * 3 + k] = d.b[k] + (qp[i * 3 + k] + 32767) * d.sc[k];
+      N[i * 3 + k] = qn[i * 3 + k] / 127;
+    }
+    craftRaw = {
+      n: n, P: P, N: N,
+      S: new Uint8Array(decodeCraftBytes(d.s)), O: new Uint8Array(decodeCraftBytes(d.o)),
+      I: d.i32 ? new Uint32Array(decodeCraftBytes(d.i)) : new Uint16Array(decodeCraftBytes(d.i)),
+      slots: d.slots, b: d.b, a: d.a || CRAFT_ANCHORS_DEF,
+    };
+    SK.CRAFT_ANCHORS = craftRaw.a;
+    return craftRaw;
+  }
+  // mode: 'hangar'（船内 FS シェーダー用の sty・AO 焼き込み・位置オフセット込み）| 'space'（宇宙・惑星専用 PBR シェーダー用の cslot・ao 付き）
+  SK.buildCraftGeo = function (opt) {
+    opt = opt || {};
+    const raw = getCraftRaw();
+    if (!raw) {
+      const mb = new MB();
+      SK.craftParts(mb, opt.offset ? mat(opt.offset[0], opt.offset[1], opt.offset[2]) : new THREE.Matrix4(), 3);
+      const fb = mb.build();
+      if (opt.mode === 'space') {
+        const n = fb.attributes.position.count, cs = new Float32Array(n), ao = new Float32Array(n).fill(1);
+        const st = fb.attributes.sty.array;
+        for (let i = 0; i < n; i++) cs[i] = st[i] === 2 ? 7 : st[i] === 6 ? 1 : 0;
+        fb.setAttribute('cslot', new THREE.BufferAttribute(cs, 1));
+        fb.setAttribute('ao', new THREE.BufferAttribute(ao, 1));
+      }
+      return fb;
+    }
+    const n = raw.n, off = opt.offset || [0, 0, 0], isSpace = opt.mode === 'space';
+    const P = new Float32Array(n * 3), C = new Float32Array(n * 3);
+    const A = new Float32Array(n), AO = isSpace ? new Float32Array(n) : null;
+    const looks = raw.slots.map(function (name) { return CRAFT_PAL[name] || CRAFT_PAL.hull; });
+    for (let i = 0; i < n; i++) {
+      const k = i * 3, lk = looks[raw.S[i]], ao = raw.O[i] / 255;
+      P[k] = raw.P[k] + off[0]; P[k + 1] = raw.P[k + 1] + off[1]; P[k + 2] = raw.P[k + 2] + off[2];
+      if (isSpace) {
+        C[k] = lk.c[0]; C[k + 1] = lk.c[1]; C[k + 2] = lk.c[2];
+        A[i] = lk.id;
+        AO[i] = lk.em ? 1.0 : Math.pow(ao, 1.15);
+      } else {
+        const a = lk.em ? 1.0 : 1.0 - 0.72 * (1.0 - Math.pow(ao, 1.15));
+        C[k] = lk.c[0] * a; C[k + 1] = lk.c[1] * a; C[k + 2] = lk.c[2] * a;
+        A[i] = lk.sty;
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(P, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(raw.N.slice(), 3));
+    g.setAttribute('color', new THREE.BufferAttribute(C, 3));
+    if (isSpace) {
+      g.setAttribute('cslot', new THREE.BufferAttribute(A, 1));
+      g.setAttribute('ao', new THREE.BufferAttribute(AO, 1));
+    } else {
+      g.setAttribute('sty', new THREE.BufferAttribute(A, 1));
+    }
+    g.setIndex(new THREE.BufferAttribute(raw.I.slice(), 1));
+    g.computeBoundingSphere();
+    return g;
+  };
   SK.craftParts = function (mb, M, styOut) {
     unitGeos();
     const s = styOut === undefined ? 3 : styOut;
-    const add = function (geo, m) { return new THREE.Matrix4().multiplyMatrices(M, m); };
-    const P = function (geo, x, y, z, rx, ry, rz, sx, sy, sz, col, st) { mb.geo(geo, add(geo, mat(x, y, z, rx, ry, rz, sx, sy, sz)), col, st); };
-    const W = [0.90, 0.91, 0.93], O = [0.95, 0.52, 0.12], D = [0.14, 0.15, 0.18], GL = [0.10, 0.20, 0.30];
-    P(G.box, 0, 1.4, 0, 0, 0, 0, 3.6, 2.4, 10, W, s);                                  // 胴体
-    P(G.cone, 0, 1.4, 6.6, Math.PI / 2, 0, 0, 3.4, 3.4, 2.2, W, s);                     // 機首
-    P(G.box, 0, 2.75, 2.2, -0.12, 0, 0, 2.4, 0.9, 3.6, GL, 6);                         // 操縦席のガラス
+    const add = function (m) { return new THREE.Matrix4().multiplyMatrices(M, m); };
+    const P = function (geo, x, y, z, rx, ry, rz, sx, sy, sz, col, st) { mb.geo(geo, add(mat(x, y, z, rx, ry, rz, sx, sy, sz)), col, st); };
+    const W = [0.93, 0.95, 0.98], O = [0.96, 0.48, 0.09], D = [0.14, 0.15, 0.18], GL = [0.06, 0.16, 0.30];
+    P(G.box, 0, 3.4, 0, 0, 0, 0, 9.6, 3.8, 28, W, s);
+    P(G.cone, 0, 3.0, 16.5, Math.PI / 2, 0, 0, 7.0, 7.0, 4.5, W, s);
+    P(G.box, 0, 5.6, 6.5, -0.14, 0, 0, 4.8, 1.5, 7.0, GL, 6);
     for (let sd = -1; sd <= 1; sd += 2) {
-      P(G.box, sd * 3.3, 1.2, -1.2, 0, 0, 0, 2.2, 2.0, 7.5, O, s);                      // 積み荷の箱
-      P(G.box, sd * 5.6, 1.0, -2.4, 0, sd * 0.35, 0, 4.2, 0.35, 3.4, W, s);             // 翼
-      P(G.cyl, sd * 7.3, 1.0, -1.0, Math.PI / 2, 0, 0, 0.45, 4.2, 0.45, D, 6);          // 機関砲
-      P(G.cyl, sd * 1.8, 1.4, -5.6, Math.PI / 2, 0, 0, 1.8, 1.6, 1.8, D, 6);            // エンジン
-      P(G.cyl, sd * 1.8, 1.4, -6.45, Math.PI / 2, 0, 0, 1.4, 0.2, 1.4, [0.35, 0.85, 1.0], 2);
-      P(G.box, sd * 1.58, 0.1, 0, 0, 0, 0, 0.4, 0.4, 8, D, 6);                          // そり（胴体の横の面より 2cm 内側。同じ面に重なるとちらつく）
-      P(G.box, sd * 7.6, 1.2, -3.8, 0, 0, 0, 0.3, 0.3, 0.3, sd < 0 ? [0.1, 1, 0.2] : [1, 0.1, 0.1], 2);
+      P(G.box, sd * 7.5, 3.3, -2.0, 0, 0, 0, 4.6, 3.0, 16.5, O, s);
+      P(G.box, sd * 13.0, 3.0, -5.0, 0, sd * 0.42, 0, 8.0, 0.7, 9.0, W, s);
+      P(G.cyl, sd * 13.9, 2.5, 2.0, Math.PI / 2, 0, 0, 0.7, 10.5, 0.7, D, 6);
+      P(G.cyl, sd * 3.15, 3.25, -16.0, Math.PI / 2, 0, 0, 3.2, 2.8, 3.2, D, 6);
+      P(G.cyl, sd * 3.15, 3.25, -16.9, Math.PI / 2, 0, 0, 2.4, 0.4, 2.4, [0.30, 0.94, 1.0], 2);
     }
-    P(G.box, 0, 0.35, 5.2, 0, 0, 0, 0.6, 0.6, 3.2, D, 6);                              // 採掘レーザー
-    P(G.cyl, 0, 0.35, 6.9, Math.PI / 2, 0, 0, 0.9, 0.5, 0.9, [1.0, 0.6, 0.25], 2);
   };
 
   // ================= 組み立て =================
@@ -2294,11 +2849,14 @@ ${lampGL}
     mats.bed = shipMaterial(BED_VS, BED_FS, {});
     mats.glassBed = shipMaterial(BED_VS, BED_FS, { defines: { GLASS: 1 }, transparent: true, depthWrite: false, side: THREE.DoubleSide });
     mats.water = shipMaterial(WATER_VS, WATER_FS, { transparent: true, side: THREE.DoubleSide, depthWrite: false });
+    mats.poolWater = shipMaterial(VS, POOL_FS, { vertexColors: true, transparent: true, side: THREE.DoubleSide, depthWrite: false });
     mats.win = shipMaterial(VS, WIN_FS, { vertexColors: true, transparent: true, side: THREE.DoubleSide, depthWrite: false });
     mats.holo = shipMaterial(VS, HOLO_FS, { vertexColors: true, transparent: true, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
     mats.eng = shipMaterial(VS, ENG_FS, { vertexColors: true });
 
     const inn = new MB(), glass = new MB(), holo = new MB(), eng = new MB(), ext = new MB();
+    poolW = new MB();
+    waterZones.length = 0;
     FB = COL.FURN ? new COL.FURN.Bag(COL.FURN.PAL_SHIP, 'sty') : null;
     const hg = buildHullGeos(), dome = buildDome();
     buildDecks(inn);
@@ -2308,6 +2866,7 @@ ${lampGL}
     buildDeck1Props(inn, glass, holo);
     buildDeck2Props(inn, glass, holo);
     buildExtras(inn);
+    buildLuxuryFacilities(inn, glass, holo);
     buildCabins(inn, glass);
 
     const mesh = function (geo, m, order) { const o = new THREE.Mesh(geo, m); o.renderOrder = order || 0; root.add(o); return o; };
@@ -2318,6 +2877,7 @@ ${lampGL}
       shellIn: mesh(dome.shellIn.build(true), mats.shellIn),
       bed: mesh(dome.bed.build(true), mats.bed),
       glassBed: mesh(dome.bed.build(true), mats.glassBed, 1),
+      poolWater: mesh(poolW.build(), mats.poolWater, 3),
       win: mesh(glass.build(), mats.win, 3),
       hullWin: mesh(hg.win, mats.hullWin, 3),
       holo: mesh(holo.build(), mats.holo, 4),
@@ -2325,6 +2885,7 @@ ${lampGL}
       eng: mesh(eng.build(), mats.eng),
     };
     if (FB) SK.meshes.furn = mesh(FB.build(), mats.main);
+    SK.meshes.craft = mesh(SK.buildCraftGeo({ offset: [0, FL1, 205], mode: 'hangar' }), mats.main);
     roomMeshes(root, mats);
     // テレビの画面（動画。js/tv.js）。船といっしょに動く
     if (COL.addTV) SK.tvList.forEach(function (t) {
@@ -2348,6 +2909,8 @@ ${lampGL}
     buildFish(root);
     buildJelly(root);
     buildHolos(root);
+    if (COL.SHIP_ROBOTS && COL.SHIP_ROBOTS.build) COL.SHIP_ROBOTS.build(root, SK);
+    if (COL.SHIP_SHOGI && COL.SHIP_SHOGI.build) COL.SHIP_SHOGI.build(root, SK);
     SK.root = root;
     return root;
   };
@@ -2405,7 +2968,8 @@ ${lampGL}
       const px = x + r() * 2, pz = z + r() * 2, v = r(), v2 = r(), v3 = r(), v4 = r(), v5 = r(), v6 = r();
       const g = floorY(px, pz), dep = -g;
       if (dep < 1.2 || glassK(px, pz) > 0.05 || dep > 18 || domeVal(px, g, pz, 2) > 1) continue;
-      if (Math.abs(px + 30) < 4 && pz > -10 && pz < 30) continue;           // 桟橋の下はあける
+      if (Math.abs(px + 30) < 4 && pz > -10 && pz < 30) continue;           // 左桟橋の下はあける
+      if (px > 24 && px < 40 && pz > 2 && pz < 29) continue;                // 右海上パビリオンの下はあける
       const dens = Math.max(0, COL.fbm2 ? COL.fbm2(px / 30, pz / 30, 3, 77) - 0.40 : 0.2) * 5;
       const lagoon = dep < 12 ? 1.7 : 1;                                    // 浅い斜面（サンゴ礁）はとくに多く
       if (v > Math.min(0.92, dens * lagoon) * (dep < 1.6 ? 0.6 : 1)) continue;
@@ -2429,7 +2993,8 @@ ${lampGL}
         if (floorY(x, z) < 0.6 || domeVal(x, floorY(x, z) + 11, z, 3) > 1) continue;
         if (Math.abs(x) < 17 && z > 31) continue;                              // ドアの前とチークの床
         if (Math.abs(x + 9) < 2.5 && Math.abs(z - 31.6) < 2.5) continue;      // クラゲの案内台
-        if (Math.abs(x + 30) < 4) continue;                                    // 桟橋
+        if (Math.abs(x + 30) < 4) continue;                                    // 左桟橋
+        if (x > 24 && x < 39 && z < 34) continue;                              // 右海上パビリオンと焚き火ラウンジ
         if (z > 33 && [21, 34].some(function (c) { return Math.abs(Math.abs(x) - c) < 3.5; })) continue;   // カバナ
         if (Math.abs(z - 30.5) < 3 && [9, 17, 42].some(function (c) { return Math.abs(Math.abs(x) - c) < 3.2; })) continue;   // 寝椅子
         if (Math.abs(z - 30.8) < 2 && [12, 30].some(function (c) { return Math.abs(Math.abs(x) - c) < 1.5; })) continue;
@@ -2615,6 +3180,16 @@ ${lampGL}
     holos.warp = mk(new THREE.TorusGeometry(2.2, 0.18, 8, 48), [0.3, 0.7, 1.0]);
     holos.warp2 = mk(new THREE.TorusGeometry(1.6, 0.10, 8, 48), [0.6, 0.9, 1.0]);
     holos.warp.visible = holos.warp2.visible = false;
+    // 2階天文台の太陽系ホログラム・オーラリー（太陽・3本の黄金軌道輪・公転する3惑星）
+    holos.orrSun = mk(new THREE.SphereGeometry(0.38, 18, 12), [1.0, 0.82, 0.35]);
+    holos.orrRings = [0.85, 1.35, 1.85].map(function (r) { return mk(new THREE.TorusGeometry(r, 0.025, 6, 48), [0.92, 0.74, 0.42]); });
+    holos.orrPlanets = [
+      { m: mk(new THREE.SphereGeometry(0.12, 12, 8), [0.35, 0.85, 1.0]), r: 0.85, w: 1.1, ph: 0.4 },
+      { m: mk(new THREE.SphereGeometry(0.18, 14, 10), [1.0, 0.56, 0.34]), r: 1.35, w: 0.65, ph: 2.3 },
+      { m: mk(new THREE.SphereGeometry(0.15, 12, 8), [0.55, 0.96, 0.74]), r: 1.85, w: 0.38, ph: 4.1 },
+    ];
+    // メディカル再生ポッドの生体スキャンリング（上下にやさしく往復）
+    holos.medScans = [0, 1].map(function () { return mk(new THREE.TorusGeometry(0.62, 0.022, 6, 36), [0.25, 0.96, 0.78]); });
   }
   SK.setWarpHolo = function (on) { if (holos.warp) holos.warp.visible = holos.warp2.visible = !!on; };
   function updateHolos(t) {
@@ -2626,13 +3201,37 @@ ${lampGL}
     holos.galaxyCore.position.set(m[0], m[1], m[2]);
     holos.warp.position.set(w[0], w[1], w[2]); holos.warp.rotation.set(Math.PI / 2, 0, t * 1.5);
     holos.warp2.position.set(w[0], w[1], w[2]); holos.warp2.rotation.set(Math.PI / 2 + Math.sin(t) * 0.4, t * 0.9, 0);
+    if (SK.orreryHolo && holos.orrSun) {
+      const o = SK.orreryHolo;
+      holos.orrSun.position.set(o[0], o[1], o[2]); holos.orrSun.rotation.y = t * 0.5;
+      holos.orrRings.forEach(function (rg, k) {
+        rg.position.set(o[0], o[1], o[2]);
+        rg.rotation.set(Math.PI / 2 + 0.12 * (k - 1), 0.10 * k, t * (0.15 - 0.03 * k));
+      });
+      holos.orrPlanets.forEach(function (pl, k) {
+        const a = t * pl.w + pl.ph;
+        pl.m.position.set(o[0] + Math.cos(a) * pl.r, o[1] + Math.sin(a) * 0.14 * (k - 1), o[2] + Math.sin(a) * pl.r);
+      });
+    }
+    if (SK.medScanPos && holos.medScans) {
+      SK.medScanPos.forEach(function (mp, k) {
+        const sc = holos.medScans[k];
+        if (!sc) return;
+        sc.position.set(mp[0], mp[1] + 0.14 * Math.sin(t * 1.4 + k * 2.0), mp[2] + Math.sin(t * 0.8 + k * 1.6) * 0.72);
+        sc.rotation.set(0, 0, 0);
+      });
+    }
   }
 
-  // ---- 毎フレーム: 球の中の生き物（カメラが船の中か近いときだけ）とホログラム ----
-  SK.update = function (dt, t, near1, shipM) {
+  // ---- 毎フレーム: 球の中の生き物（カメラが船の中か近いときだけ）とホログラム・ヒューマノイド・将棋 ----
+  SK.update = function (dt, t, near1, shipM, playerPosL) {
     updateHolos(t);
     updateRooms(dt);
-    if (near1) { updateFish(t); updateJelly(dt, t); }
+    if (near1) {
+      updateFish(t); updateJelly(dt, t);
+      if (COL.SHIP_SHOGI && COL.SHIP_SHOGI.update) COL.SHIP_SHOGI.update(dt, t);
+      if (COL.SHIP_ROBOTS && COL.SHIP_ROBOTS.update) COL.SHIP_ROBOTS.update(dt, t, playerPosL, COL.SHIP_SHOGI ? COL.SHIP_SHOGI.robotAnimState() : null);
+    }
     fish.sp.forEach(function (sp) { sp.mesh.visible = near1; });
     SK.near.forEach(function (m) { m.visible = near1; });
     if (fish.u && shipM) {

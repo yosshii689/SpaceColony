@@ -107,7 +107,35 @@
   COL.lookDir = function (p) {
     return V.add(V.mul(p.fwd, Math.cos(p.pitch)), V.mul(p.up, Math.sin(p.pitch)));
   };
-  COL.eyePos = function (p) { return V.add(p.pos, V.mul(p.up, COL.EYE)); };
+  COL.eyePos = function (p) { return V.add(p.pos, V.mul(p.up, COL.EYE - (p.crouch || 0))); };
+
+  // プール・ジャグジー・浴槽の水域（mansion.js / hotel.js / city.js などから登録する）
+  COL.pools = [];
+  COL.addPool = function (z) {
+    if (z.id) { for (let k = 0; k < COL.pools.length; k++) if (COL.pools[k].id === z.id) return COL.pools[k]; }
+    COL.pools.push(z);
+    return z;
+  };
+  COL.poolAtCyl = function (theta, z, h) {
+    if (!COL.pools.length || !COL.landCoord) return null;
+    const lc = COL.landCoord(theta);
+    if (!lc) return null;
+    for (let k = 0; k < COL.pools.length; k++) {
+      const q = COL.pools[k];
+      if (q.i !== lc.index) continue;
+      if (h < q.yBot - 0.6 || h > q.yWat + 0.65) continue;
+      const hit = q.shape === 'cyl'
+        ? Math.hypot(lc.u - q.cu, z - q.cz) <= q.r
+        : (lc.u >= q.u0 && lc.u <= q.u1 && z >= q.z0 && z <= q.z1);
+      if (hit) return { level: q.yWat, bot: q.yBot, depth: q.yWat - q.yBot, kind: 'プール', name: q.name || '入浴中' };
+    }
+    return null;
+  };
+  COL.poolAt = function (pos) {
+    if (!COL.pools.length) return null;
+    const r = Math.hypot(pos[0], pos[1]);
+    return COL.poolAtCyl(Math.atan2(pos[1], pos[0]), pos[2], COL.R - r);
+  };
 
   // 「上」を現在位置に合わせ直し、向きを新しい地面に沿わせる
   function reorient(p, dt) {
@@ -171,10 +199,17 @@
     const S = COL.SPEED;
     const old = p.pos;
 
-    // 水泳: 足のつかない深さで、体が水に浸かっているとき
+    // 水泳: 足のつかない深さで、体が水に浸かっているとき（またはプール・ジャグジー・浴槽）
     const water = p.fly ? null : waterAtPos(p.pos);
+    const pool = p.fly ? null : COL.poolAt(p.pos);
+    p.inPool = (pool && h0 < pool.level + 0.08) ? pool : null;
     const floatH = water ? water.level - FLOAT_DEPTH : 0;
-    p.swim = !!water && water.depth > FLOAT_DEPTH && h0 <= floatH + 0.3;
+    const poolDeep = !!p.inPool && p.inPool.depth >= 0.90 && h0 <= p.inPool.level - 0.55;
+    p.swim = (!!water && water.depth > FLOAT_DEPTH && h0 <= floatH + 0.3) || (poolDeep && !wasGrounded && (input.ud || 0) !== 0);
+    // プール・ジャグジー・浴槽の中で Shift 長押し（または E の入浴切替）で湯船に浸かる・潜る
+    const wantCrouch = p.inPool ? ((input.down || (input.ud || 0) < 0) ? 1.18 : p.soak ? 0.88 : 0) : 0;
+    if (!p.inPool) p.soak = false;
+    p.crouch = (p.crouch || 0) + (wantCrouch - (p.crouch || 0)) * Math.min(1, dt * 8);
     let jumped = false;
     // 飛行をやめた瞬間: 飛行中の上下の勢いは捨てて、そこから自由落下を始める
     if (p.wasFly && !p.fly) { const vu = V.dot(p.vel, p.up); p.vel = V.sub(p.vel, V.mul(p.up, vu)); }
@@ -190,16 +225,17 @@
       t = tl > 1 ? V.mul(t, sp / tl) : V.mul(t, sp);
       p.vel = V.lerp(p.vel, t, Math.min(1, dt * 6));
     } else {
-      const sp = p.swim ? (input.run ? S.swimFast : S.swim) : (input.run ? S.run : S.walk);
+      const sp = p.swim ? (input.run ? S.swimFast : S.swim) : p.inPool ? (input.run ? 4.2 : 2.5) : (input.run ? S.run : S.walk);
       let t = V.add(V.mul(p.fwd, input.f || 0), V.mul(right, input.s || 0));
       const tl = V.len(t);
       t = tl > 1 ? V.mul(t, sp / tl) : V.mul(t, sp);
       let vUp = V.dot(p.vel, p.up);
       const horiz = V.sub(p.vel, V.mul(p.up, vUp));
-      const h2 = V.lerp(horiz, t, Math.min(1, dt * (p.swim ? 4 : p.grounded ? 12 : 3)));
+      const h2 = V.lerp(horiz, t, Math.min(1, dt * (p.swim || p.inPool ? 5 : p.grounded ? 12 : 3)));
       if (p.swim) {
         // 浮力で水面へ戻る。下降キーを押している間は潜る
-        const want = (input.ud || 0) < 0 ? -2 : Math.max(-2, Math.min(2, (floatH - h0) * 4));
+        const targetH = water ? floatH : (p.inPool ? p.inPool.level - 1.15 : floatH);
+        const want = (input.ud || 0) < 0 ? -2 : (input.ud || 0) > 0 && p.inPool ? 2.5 : Math.max(-2, Math.min(2, (targetH - h0) * 4));
         vUp += (want - vUp) * Math.min(1, dt * 6);
       } else {
         vUp -= COL.gravityAt(r0) * dt;

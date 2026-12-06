@@ -281,7 +281,10 @@
     let t = V.add(V.add(V.mul(b.f, inp.f || 0), V.mul(b.r, (inp.s || 0) * 0.7)), V.mul(b.u, (inp.ud || 0) * 0.7));
     const tl = V.len(t);
     t = V.mul(t, tl > 1 ? sp / tl : sp);
-    s.vel = V.lerp(s.vel, t, Math.min(1, dt * (s.inDock ? 2.6 : 1.5)));
+    const stopping = tl < 0.01;
+    const damp = stopping ? (s.inDock ? 6.5 : 5.0) : (s.inDock ? 3.8 : 2.4);
+    s.vel = V.lerp(s.vel, t, Math.min(1, dt * damp));
+    if (stopping && V.len(s.vel) < 0.25) s.vel = [0, 0, 0];
     const old = s.pos;
     s.pos = V.add(old, V.mul(s.vel, dt));
     constrain(s, old);
@@ -384,7 +387,7 @@
     // 目印
     if (s.inDock) {
       const d = V.len(V.sub(s.pos, HOVER));
-      if (d > 70) mark(markDock, HOVER, '▽ 着艦場所 ' + km(d), camera); else markDock.style.display = 'none';
+      if (d > 95) mark(markDock, HOVER, '▽ 着艦場所 ' + km(d), camera); else markDock.style.display = 'none';
     } else mark(markDock, [0, 0, -DL], '◇ 宇宙港 ' + km(V.len(V.sub(s.pos, [0, 0, -DL]))), camera);
     if (rareRock && !s.inDock) mark(markRare, rareRock.pos, '◆ レア反応 ' + km(V.len(V.sub(s.pos, rareRock.pos))), camera);
     else markRare.style.display = 'none';
@@ -445,10 +448,10 @@
         (s.cargo.rare ? '★ ' + ECON.RARE.name + ' を積んでいます\n' : '') +
         '売値の見込み ' + COL.fmtCr(COL.cargoValue(s.cargo)) + '\n' +
         'レア反応 ' + (s.cargo.rare ? '回収済み' : rareRock ? 'あり（◆ の方向）' : 'なし') + '\n' +
-        '速度　　 ' + Math.round(V.len(s.vel)) + ' m/s' + (s.inDock ? '（ドック内は徐行）' : '') + '\n' +
-        'W S 前後 ／ A D 左右 ／ Space Shift 上下 ／ W二回押し 高速';
+        '速度　　 ' + Math.round(V.len(s.vel)) + ' m/s' + (V.len(s.vel) < 0.5 ? '（停止）' : s.inDock ? '（ドック内は徐行）' : '') + '\n' +
+        'W S 前後 ／ A D 左右 ／ Space Shift 上下 ／ W二回押し 高速（離すと自動停止）';
     }
-    if (s.inDock && V.len(V.sub(s.pos, HOVER)) < 70) {
+    if (s.inDock && V.len(V.sub(s.pos, HOVER)) < 95) {
       if (use && s.t > 1) { land(p); return { text: '', used: true }; }
       const has = COL.cargoValue(s.cargo) > 0;
       return { text: s.t < 8 && !has ? 'Space で浮き上がり、W で前進（奥の口から宇宙へ）　／　E: 降りる' : 'E: 着艦する' + (has ? '（鉱石を売る）' : ''), used: false };

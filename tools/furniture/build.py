@@ -7,8 +7,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import lib
 importlib.reload(lib)
-import models_a, models_b, models_c, models_d
-for mod in (models_a, models_b, models_c, models_d):
+import models_a, models_b, models_c, models_d, models_e
+for mod in (models_a, models_b, models_c, models_d, models_e):
     importlib.reload(mod)
 
 argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
@@ -29,7 +29,7 @@ while i < len(argv):
 
 lib.clear_scene()
 MAKERS = {}
-for mod in (models_a, models_b, models_c, models_d):
+for mod in (models_a, models_b, models_c, models_d, models_e):
     MAKERS.update(mod.MAKERS)
 names = [n for n in MAKERS if (only is None or n in only)]
 models = []

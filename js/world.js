@@ -324,29 +324,85 @@
       vec2 rd = 1.0 - smoothstep(hw - fw, hw + fw, f);
       vec2 sw = 1.0 - smoothstep(hw + 3.6 - fw, hw + 3.6 + fw, f);
       float road = max(rd.x, rd.y), walk = max(sw.x, sw.y);
-      float fine = clamp(1.0 - max(fw.x, fw.y) / 0.5, 0.0, 1.0);
-      vec3 pave = vec3(0.66, 0.65, 0.62) * (0.94 + 0.10 * vnoise(p / 1.7));
-      // 歩道の目地
-      vec2 tl = abs(fract(p / 2.0) - 0.5);
-      pave *= 1.0 - 0.10 * fine * step(0.47, max(tl.x, tl.y));
-      vec3 asph = vec3(0.19, 0.195, 0.21) * (0.90 + 0.20 * vnoise(p / 2.3));
-      // 中央線（破線）と横断歩道
-      float inX = step(hw.y + 1.0, f.y), inZ = step(hw.x + 1.0, f.x);
-      float cl = (1.0 - smoothstep(0.10, 0.10 + fw.x, f.x)) * step(fract(p.y / 9.0), 0.5) * inX * rd.x
-               + (1.0 - smoothstep(0.10, 0.10 + fw.y, f.y)) * step(fract(p.x / 9.0), 0.5) * inZ * rd.y;
-      float zx = step(hw.y + 1.2, f.y) * step(f.y, hw.y + 4.4) * step(fract(p.x / 1.3), 0.5) * rd.x
-               + step(hw.x + 1.2, f.x) * step(f.x, hw.x + 4.4) * step(fract(p.y / 1.3), 0.5) * rd.y;
-      // 大通りの車線
-      float ln = ave.x * rd.x * inX * (1.0 - smoothstep(0.07, 0.07 + fw.x, abs(f.x - 4.5))) * step(fract(p.y / 12.0), 0.4)
-               + ave.y * rd.y * inZ * (1.0 - smoothstep(0.07, 0.07 + fw.y, abs(f.y - 4.5))) * step(fract(p.x / 12.0), 0.4);
-      asph = mix(asph, vec3(0.86, 0.86, 0.82), clamp(cl + zx + ln, 0.0, 1.0) * fine * 0.9);
-      col = mix(col, pave, walk * amt);
+      float fine = clamp(1.0 - max(fw.x, fw.y) / 0.55, 0.0, 1.0);
+      float micro = clamp(1.0 - max(fw.x, fw.y) / 0.16, 0.0, 1.0);
+
+      // ---- 歩道: 御影石タイル舗装（レンガ張り・目地・1枚ごとの微妙な色ムラ・縁石・点字ブロック） ----
+      vec2 tp = p / 1.2;
+      tp.x += 0.5 * mod(floor(tp.y), 2.0);
+      vec2 tid = floor(tp), tf = abs(fract(tp) - 0.5);
+      float tileVar = 0.94 + 0.10 * hash(tid);
+      vec3 pave = vec3(0.67, 0.65, 0.61) * tileVar * (0.95 + 0.08 * vnoise(p / 2.2));
+      pave *= 1.0 - 0.14 * fine * smoothstep(0.455, 0.49, max(tf.x, tf.y));
+      // 歩道の外縁（建物側）に落ち着いた濃灰の石ボーダー
+      float outerEdge = max(sw.x * step(hw.x + 3.15, f.x), sw.y * step(hw.y + 3.15, f.y));
+      pave = mix(pave, vec3(0.46, 0.45, 0.43) * tileVar, outerEdge * 0.65 * fine);
+      // 縁石（車道との境の白い御影石カーブストーン + 縦目地）
+      float curbX = step(hw.x, f.x) * (1.0 - smoothstep(hw.x + 0.28 - fw.x, hw.x + 0.28 + fw.x, f.x)) * (1.0 - rd.y);
+      float curbY = step(hw.y, f.y) * (1.0 - smoothstep(hw.y + 0.28 - fw.y, hw.y + 0.28 + fw.y, f.y)) * (1.0 - rd.x);
+      float curb = clamp(curbX + curbY, 0.0, 1.0);
+      float curbJoint = curbX * step(0.92, fract(p.y / 1.0)) + curbY * step(0.92, fract(p.x / 1.0));
+      vec3 curbCol = vec3(0.76, 0.75, 0.72) * (1.0 - 0.24 * clamp(curbJoint, 0.0, 1.0) * micro);
+      pave = mix(pave, curbCol, curb * fine);
+      // 縁石すぐ内側の立体感シャドウ線
+      float curbShade = max(step(hw.x + 0.28, f.x) * (1.0 - smoothstep(hw.x + 0.42, hw.x + 0.55, f.x)) * (1.0 - rd.y),
+                            step(hw.y + 0.28, f.y) * (1.0 - smoothstep(hw.y + 0.42, hw.y + 0.55, f.y)) * (1.0 - rd.x));
+      pave *= 1.0 - 0.14 * curbShade * fine;
+      // 交差点・横断歩道前の黄色い点字ブロック（視覚障害者誘導用ブロック）
+      float nearCrossX = step(hw.y + 0.8, f.y) * step(f.y, hw.y + 4.8) * step(hw.x + 0.55, f.x) * step(f.x, hw.x + 0.90) * (1.0 - rd.y);
+      float nearCrossY = step(hw.x + 0.8, f.x) * step(f.x, hw.x + 4.8) * step(hw.y + 0.55, f.y) * step(f.y, hw.y + 0.90) * (1.0 - rd.x);
+      float braille = clamp(nearCrossX + nearCrossY, 0.0, 1.0);
+      float dots = 0.90 + 0.14 * step(0.45, fract(p.x * 12.0)) * step(0.45, fract(p.y * 12.0)) * micro;
+      pave = mix(pave, vec3(0.84, 0.71, 0.18) * dots, braille * fine * 0.92);
+
+      // ---- 車道アスファルト: 骨材粒感 + 走行レーンのタイヤ痕 + 側溝の陰り ----
+      float grain = (vnoise(p * 1.4) - 0.5) * 0.10 + (vnoise(p * 5.5) - 0.5) * 0.06 * micro;
+      vec3 asph = vec3(0.18, 0.188, 0.205) * (0.93 + 0.16 * vnoise(p / 3.1) + grain);
+      // 走行帯のタイヤ痕（大通りは片側2車線、通りは1車線）
+      float trackX = rd.x * (exp(-pow(f.x - 2.35, 2.0) / 0.85) + ave.x * exp(-pow(f.x - 6.35, 2.0) / 0.85));
+      float trackY = rd.y * (exp(-pow(f.y - 2.35, 2.0) / 0.85) + ave.y * exp(-pow(f.y - 6.35, 2.0) / 0.85));
+      asph *= 1.0 - 0.10 * clamp(trackX + trackY, 0.0, 1.0) * fine;
+      // 縁石際の側溝（アスファルトが少し暗く締まる）
+      float gutter = max(rd.x * smoothstep(hw.x - 0.60, hw.x - 0.05, f.x) * (1.0 - rd.y),
+                         rd.y * smoothstep(hw.y - 0.60, hw.y - 0.05, f.y) * (1.0 - rd.x));
+      asph *= 1.0 - 0.26 * gutter * fine;
+
+      // ---- 道路標示: 中央線（大通りは二重黄線・通りは白破線）・車線・外側線・停止線・横断歩道 ----
+      float inX = step(hw.y + 5.8, f.y), inZ = step(hw.x + 5.8, f.x);
+      // 通りの白破線中央線
+      float clW = (1.0 - ave.x) * (1.0 - smoothstep(0.09, 0.09 + fw.x, f.x)) * step(fract(p.y / 9.0), 0.48) * inX * rd.x
+                + (1.0 - ave.y) * (1.0 - smoothstep(0.09, 0.09 + fw.y, f.y)) * step(fract(p.x / 9.0), 0.48) * inZ * rd.y;
+      // 大通りの二重黄色中央線
+      float clY = ave.x * rd.x * inX * (1.0 - smoothstep(0.075, 0.075 + fw.x, abs(f.x - 0.16)))
+                + ave.y * rd.y * inZ * (1.0 - smoothstep(0.075, 0.075 + fw.y, abs(f.y - 0.16)));
+      // 横断歩道（縁石の内側 0.7m で綺麗に止める）
+      float zx = step(hw.y + 1.1, f.y) * step(f.y, hw.y + 4.3) * step(fract(p.x / 1.15), 0.48) * step(f.x, hw.x - 0.7) * rd.x
+               + step(hw.x + 1.1, f.x) * step(f.x, hw.x + 4.3) * step(fract(p.y / 1.15), 0.48) * step(f.y, hw.y - 0.7) * rd.y;
+      // 停止線（横断歩道の手前、実線）
+      float stopL = step(hw.y + 5.15, f.y) * step(f.y, hw.y + 5.55) * step(0.4, f.x) * step(f.x, hw.x - 0.5) * rd.x
+                  + step(hw.x + 5.15, f.x) * step(f.x, hw.x + 5.55) * step(0.4, f.y) * step(f.y, hw.y - 0.5) * rd.y;
+      // 大通りの車線境界線 + 路肩の外側線
+      float ln = ave.x * rd.x * inX * (1.0 - smoothstep(0.07, 0.07 + fw.x, abs(f.x - 4.5))) * step(fract(p.y / 11.0), 0.40)
+               + ave.y * rd.y * inZ * (1.0 - smoothstep(0.07, 0.07 + fw.y, abs(f.y - 4.5))) * step(fract(p.x / 11.0), 0.40);
+      float shL = rd.x * inX * (1.0 - smoothstep(0.06, 0.06 + fw.x, abs(f.x - (hw.x - 0.42))))
+                + rd.y * inZ * (1.0 - smoothstep(0.06, 0.06 + fw.y, abs(f.y - (hw.y - 0.42))));
+      float whitePaint = clamp(clW + zx + stopL + ln + shL * 0.75, 0.0, 1.0);
+      asph = mix(asph, vec3(0.88, 0.88, 0.84), whitePaint * fine * 0.90);
+      asph = mix(asph, vec3(0.88, 0.66, 0.14), clamp(clY, 0.0, 1.0) * fine * 0.92);
+
+      // 街区の舗装広場にも控えめなタイル目地を入れる
+      vec3 plazaCol = col * (1.0 - 0.06 * fine * step(0.47, max(tf.x, tf.y)) * step(0.55, col.r));
+      col = mix(plazaCol, pave, walk * amt);
       col = mix(col, asph, road * amt);
       paved = max(walk, road) * amt;
-      // 街灯の明かり（42m おき）
-      vec2 sp = (fract(p.yx / 42.0) - 0.5) * 42.0;
-      lamp = amt * max(exp(-(sp.x * sp.x + f.x * f.x) / 160.0) * step(f.x, hw.x + 8.0),
-                       exp(-(sp.y * sp.y + f.y * f.y) / 160.0) * step(f.y, hw.y + 8.0));
+
+      // 夜の街灯プール（実配置 42m 間隔 s=3,45,87... に同期）+ 交差点の光 + 店舗前歩道の暖色こぼれ光
+      vec2 sp = (fract((p.yx + 18.0) / 42.0) - 0.5) * 42.0;
+      float polePool = max(exp(-(sp.x * sp.x + f.x * f.x) / 210.0) * step(f.x, hw.x + 9.0),
+                           exp(-(sp.y * sp.y + f.y * f.y) / 210.0) * step(f.y, hw.y + 9.0));
+      float crossPool = exp(-(f.x * f.x + f.y * f.y) / 360.0) * 0.65;
+      float walkSpill = walk * (1.0 - road) * 0.34;
+      lamp = amt * clamp(max(polePool, crossPool) + walkSpill, 0.0, 1.25);
       return col;
     }
     void main() {
@@ -406,7 +462,7 @@
         // 舗装の照り返し
         extra += paved * sunCol * sh * pow(max(dot(rf, ld), 0.0), 26.0) * 0.10;
       }
-      vec3 light = amb + sun * sh + vec3(1.0, 0.82, 0.55) * lamp * night * 0.55;
+      vec3 light = amb + sun * sh + vec3(1.0, 0.84, 0.58) * lamp * night * 0.85;
       if (vSea > 0.05) {
         // 海底の光の網目（浅いほど強い。遠くでは消す）と、砂の小さな波紋
         float ck = smoothstep(0.15, 1.2, vSea) * exp(-vSea / 16.0) * clamp(1.0 - (fwidth(vSurf.x) + fwidth(vSurf.y)) / 2.5, 0.0, 1.0);

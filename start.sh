@@ -25,10 +25,31 @@ else
 fi
 # ブラウザは、この台本から切り離して開く（端末の Ctrl+C でブラウザまで閉じないように）
 detach() { if command -v setsid >/dev/null 2>&1; then setsid "$@" >/dev/null 2>&1 & else nohup "$@" >/dev/null 2>&1 & fi; }
+# Linux: NVIDIA ドライバ更新直後のバージョン不一致（再起動待ち）などでハードウェア WebGL が使えないか確認する
+gpu_broken() {
+  if [ -f /proc/driver/nvidia/version ] && command -v nvidia-smi >/dev/null 2>&1; then
+    nvidia-smi -L >/dev/null 2>&1 || return 0
+  fi
+  return 1
+}
 OPENED=""
-for b in brave-browser brave brave-browser-stable; do
-  if command -v "$b" >/dev/null 2>&1; then detach "$b" "$URL"; OPENED=1; break; fi
-done
+if gpu_broken; then
+  SW_PROF="${XDG_CONFIG_HOME:-$HOME/.config}/SpaceColony/browser-sw"
+  mkdir -p "$SW_PROF"
+  say "GPUドライバのバージョン不一致（PC再起動待ち）を検出したため、ソフトウェアWebGLモードで起動します。PCを再起動すると本来のGPU高画質・60fpsで動きます。"
+  for b in brave-browser brave brave-browser-stable google-chrome google-chrome-stable chromium chromium-browser; do
+    if command -v "$b" >/dev/null 2>&1; then
+      detach "$b" "--user-data-dir=$SW_PROF" --no-first-run --no-default-browser-check \
+        --enable-unsafe-swiftshader --use-gl=angle --use-angle=swiftshader --ignore-gpu-blocklist \
+        --window-size=1280,800 "$URL"
+      OPENED=1; break
+    fi
+  done
+else
+  for b in brave-browser brave brave-browser-stable; do
+    if command -v "$b" >/dev/null 2>&1; then detach "$b" "$URL"; OPENED=1; break; fi
+  done
+fi
 if [ -z "$OPENED" ]; then
   if command -v xdg-open >/dev/null 2>&1; then detach xdg-open "$URL"
   elif command -v open >/dev/null 2>&1; then open -a "Brave Browser" "$URL" 2>/dev/null || open "$URL"

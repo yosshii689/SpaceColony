@@ -18,7 +18,13 @@ function appMain() {
       return n;
     } catch (e) { return null; }
   })();
-  if (GPU === null) throw new Error('WebGL（3D 描画）が使えません。ブラウザの設定で「ハードウェアアクセラレーション（グラフィック アクセラレーション）」を有効にしてください。');
+  if (GPU === null) throw new Error(
+    'WebGL（3D 描画）が使えません。\n\n' +
+    '主な原因と対処法:\n' +
+    '1. Linux等でGPUドライバ更新直後にバージョン不一致が起きている → PCを再起動すると解消し、高画質・60fpsで動きます。\n' +
+    '2. 再起動せず今すぐ開きたい場合 → このフォルダの start.sh（またはデスクトップアイコン）から起動すると、自動でソフトウェアWebGL対応ウィンドウを開きます（Firefox でも開けます）。\n' +
+    '3. ブラウザの設定で「ハードウェアアクセラレーション（グラフィック アクセラレーション）」が無効になっている → 有効にしてブラウザを再起動してください。'
+  );
   function detectQuality() {
     if (/SwiftShader|llvmpipe|softpipe|Basic Render|Software/i.test(GPU)) return 0;     // GPU を使えていない
     if (/NVIDIA|GeForce|Radeon RX|Radeon Pro|Arc\(?TM\)? [AB]\d/i.test(GPU)) return 3;
@@ -196,6 +202,7 @@ function appMain() {
   if (q.get('ship') === '1') COL.debugShip(player, { fly: q.get('sfly') === '1', deck: num('deck', 0), region: num('region', 0), warp: q.get('warp') === '1', jelly: q.get('jelly') === '1',
     dx: num('sdx', 0), dz: num('sdz', 0), yaw: q.get('syaw2') !== null ? num('syaw2', 0) * rad : undefined, pitch: num('spitch2', 0) * rad,
     y: q.get('sy') !== null ? num('sy', 0) : undefined, helm: q.get('helm') === '1', craft: q.get('craft') === '1' || q.get('planet') !== null,
+    shogi: q.get('shogi') === '1', shogiDemo: q.get('shogidemo') === '1',
     planet: q.get('planet') !== null ? num('planet', 0) : undefined, palt: q.get('palt') !== null ? num('palt', 0) : undefined, plat: num('plat', 0), plon: num('plon', 0),
     pyaw: num('pyaw', 0), ppitch: num('ppitch', 0), psun: q.get('psun') !== null ? num('psun', 30) : undefined, pspeed: q.get('pspeed') !== null ? num('pspeed', 0) : undefined, landed: q.get('landed') === '1', foot: q.get('foot') === '1',
     fyaw: q.get('fyaw') !== null ? num('fyaw', 0) : undefined, fpitch: q.get('fpitch') !== null ? num('fpitch', 0) : undefined });
@@ -359,6 +366,7 @@ function appMain() {
   $('start').addEventListener('click', function () { COL.initSound(); renderer.domElement.requestPointerLock(); });
   renderer.domElement.addEventListener('click', function () {
     if (COL.tvPanelOpen && COL.tvPanelOpen()) COL.tvClosePanel(false);           // テレビのブラウザの操作中に、テレビの外をクリック → ゲームに戻る
+    if (COL.shipMenuOpen && COL.shipMenuOpen()) return;                          // 星図・将棋対局中はマウスカーソルのまま操作する
     if (!locked()) renderer.domElement.requestPointerLock();
   });
   document.addEventListener('pointerlockchange', function () {
@@ -462,7 +470,7 @@ function appMain() {
       '時刻　 ' + ('0' + Math.floor(COL.clock)).slice(-2) + ':' + ('0' + Math.floor(COL.clock % 1 * 60)).slice(-2) + '\n' +
       '描画　 ' + COL.qualityName() + (qAuto ? '（自動）' : '') + '（V）　解像度 ' + (resMode === 0 ? '自動 ' : '') + Math.round(resScale * 100) + '%（R）\n' +
       '負荷　 ' + (renderer.info.render.triangles / 1e6).toFixed(2) + ' 百万三角形・' + renderer.info.render.calls + ' 回\n' +
-      (COL.devMode ? '［開発者］' : '') + 'モード ' + (COL.vehicleNoteSpace() || COL.vehicleSpeedNote() || (player.fly ? '飛行' : player.swim ? '水泳' : '徒歩')) + (sprint ? '（高速）' : '') + '　' + fps.toFixed(0) + ' fps';
+      (COL.devMode ? '［開発者］' : '') + 'モード ' + (COL.vehicleNoteSpace() || COL.vehicleSpeedNote() || (player.fly ? '飛行' : player.swim ? '水泳' : player.inPool ? player.inPool.name : '徒歩')) + (sprint ? '（高速）' : '') + '　' + fps.toFixed(0) + ' fps';
   }
 
   const _look = new THREE.Vector3();
@@ -560,8 +568,9 @@ function appMain() {
     $('prompt').classList.toggle('idle', (COL.tvPanelOpen && COL.tvPanelOpen()) || (!!pr.fade && now - promptMoved > PROMPT_IDLE * 1000));
     usePressed = callPressed = skipPressed = false;
     const eye = COL.toCyl(COL.eyePos(player)), wat = COL.waterAt(eye.theta, eye.z);
-    COL.underwater = !!wat && eye.h < wat.level;
-    COL.underwaterSea = COL.underwater && wat.kind === '海';
+    const poolEye = COL.poolAtCyl ? COL.poolAtCyl(eye.theta, eye.z, eye.h) : null;
+    COL.underwater = (!!wat && eye.h < wat.level) || (!!poolEye && eye.h < poolEye.level);
+    COL.underwaterSea = !!wat && eye.h < wat.level && wat.kind === '海';
     if (aboard) COL.underwater = COL.underwaterSea = COL.shipUnderwater();
     const clock0 = COL.clock;
     COL.updateEnv(dt, keys.KeyT ? (aboard ? COL.shipTimeScale() : 90) : 1);   // T を押している間は時刻を早送り（宇宙船の中はずっと速い）

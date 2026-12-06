@@ -20,7 +20,7 @@
   const DOCK_Y = [-Math.cos(DOCK_TH), -Math.sin(DOCK_TH), 0], DOCK_Zv = [0, 0, -1], DOCK_X = V.cross(DOCK_Y, DOCK_Zv);
   const AXIS_P = [0, 0, DOCK_Z], OUT_P = [0, 0, -1900], ARRIVE_P = [0, 0, -2700];
   const BOARD_L = [0, SK.SYC, SK.Z_STERN - 8];   // 乗り場（船の座標。ガラスの球のすぐ後ろ）
-  const HANGAR_L = [0, 6, SK.Z_BOW + 70];       // 採掘艇の出入り口（船の座標。船首の前。追いかけるカメラが船の中に入らない距離）
+  const HANGAR_L = [0, 6, SK.Z_BOW + 90];       // 大型重採掘艦の出入り口（船の座標。船首の前。追いかけるカメラが船の中に入らない距離）
   const qFrom = function (X, Y, Z) {
     const m = new THREE.Matrix4().makeBasis(new THREE.Vector3(X[0], X[1], X[2]), new THREE.Vector3(Y[0], Y[1], Y[2]), new THREE.Vector3(Z[0], Z[1], Z[2]));
     return new THREE.Quaternion().setFromRotationMatrix(m);
@@ -178,9 +178,10 @@
     h.push('<button data-act="close" class="close">とじる（Esc）</button>');
     mapEl.innerHTML = h.join('');
   }
-  COL.shipMenuOpen = function () { return mapOpen; };
-  // 星図を開いている間のキー（app.js から先に呼ぶ）。使ったら true
+  COL.shipMenuOpen = function () { return mapOpen || !!(COL.SHIP_SHOGI && COL.SHIP_SHOGI.isActive()); };
+  // 星図・将棋メニュー/対局を開いている間のキー（app.js から先に呼ぶ）。使ったら true
   COL.shipKey = function (e) {
+    if (COL.SHIP_SHOGI && COL.SHIP_SHOGI.handleKey(e)) return true;
     if (!mapOpen) return false;
     if (e.repeat) return true;
     const m = /^(Digit|Numpad)(\d)$/.exec(e.code);
@@ -225,9 +226,9 @@
     c.strokeStyle = '#9fe8ff'; c.lineWidth = 10; c.strokeRect(14, 14, 996, 484);
     c.fillStyle = '#9fe8ff'; c.font = 'bold 64px sans-serif'; c.textAlign = 'center';
     c.fillText('宇宙船 アクアリス号', 512, 110);
-    c.fillStyle = '#ffffff'; c.font = '38px sans-serif';
-    c.fillText('1階 海とビーチ（底はガラス）／ 2階 ホテル', 512, 190);
-    c.fillText('3階 ブリッジ ／ 採掘艇つき', 512, 245);
+    c.fillStyle = '#ffffff'; c.font = '34px sans-serif';
+    c.fillText('海とビーチ・海上バー ／ 1階 大広間・噴水・水槽・サウナ＆温水プール', 512, 190);
+    c.fillText('2階 カジノ・VIPダイニング・天文台・バイオラボ・ブリッジ ／ 重採掘艦つき', 512, 245);
     c.fillStyle = '#e6c27a'; c.font = 'bold 100px sans-serif';
     c.fillText(COL.fmtCr(ECON.SHIP_PRICE), 512, 380);
     c.fillStyle = '#b9c6d4'; c.font = '34px sans-serif';
@@ -256,7 +257,7 @@
       vertexShader: 'varying vec3 vN, vV; varying float vZ; void main() { vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); vZ = position.z; gl_Position = projectionMatrix * mv; }',
       fragmentShader: 'uniform float heat, time; varying vec3 vN, vV; varying float vZ; void main() { float f = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 1.5); float front = smoothstep(-0.7, 0.95, vZ); float fl = 0.7 + 0.3 * sin(time * 43.0 + vZ * 11.0 + vN.x * 7.0); vec3 c = mix(vec3(1.0, 0.28, 0.05), vec3(1.0, 0.85, 0.55), front * front) * (f * 1.3 + front * 0.25) * front * fl * heat * 1.7; gl_FragColor = vec4(c, 1.0); }',
       transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, side: THREE.DoubleSide }));
-    heatFX.scale.set(6.4, 4.4, 12.5); heatFX.position.set(0, 1.4, 2.6); heatFX.renderOrder = 13; heatFX.visible = false;
+    heatFX.scale.set(18.5, 9.0, 24.0); heatFX.position.set(0, 3.2, 4.0); heatFX.renderOrder = 13; heatFX.visible = false;
     SS.craft.add(heatFX);
   };
   let heatFX = null;
@@ -270,7 +271,11 @@
   // ================= 船の中を歩く・泳ぐ・飛ぶ =================
   //  場所: 0 = ガラスの球（海とビーチ）, 1 = 本体の1階, 2 = 本体の2階。後ろの壁（z = DOOR_Z）より前なら本体（高さで階を決める）
   const zoneOf = function (p) { return p[2] < SK.DOOR_Z ? 0 : p[1] > SK.FL2 - 1 ? 2 : 1; };
-  const ZONE_NAME = ['ガラスの球（海とビーチ）', '1階（大広間・ラウンジ・客室・格納庫）', '2階（回廊・ダイニング・乗員の個室・船長室・ブリッジ）'];
+  const ZONE_NAME = [
+    'ガラスの球（海とビーチ・海上シャンパンバー）',
+    '1階（大広間・美術館・植物園噴水・パティスリー・スパ＆サウナ・格納庫）',
+    '2階（カジノ・VIPダイニング・図書館・天文台・バイオラボ・個室＆船長室・ブリッジ）',
+  ];
   // 天井: 球は殻、1階は天井（吹き抜けは2階の天井）、2階は天井か、ブリッジの前の低い屋根
   const ceilOf = function (z, p) {
     if (z === 0) return SK.shellHigh(p[0], p[2]);
@@ -331,6 +336,21 @@
     }
   }
   const FLOAT = -1.45;
+  function waterZoneAt(p) {
+    const L = SK.waterZones;
+    if (!L || !L.length) return null;
+    const d = zoneOf(p);
+    for (let k = 0; k < L.length; k++) {
+      const w = L[k];
+      if (w.deck !== d) continue;
+      if (p[1] < w.yBot - 0.55 || p[1] > w.yWat + 0.65) continue;
+      const hit = w.shape === 'cyl'
+        ? Math.hypot(p[0] - w.x, p[2] - w.z) <= w.r
+        : (p[0] >= w.x0 && p[0] <= w.x1 && p[2] >= w.z0 && p[2] <= w.z1);
+      if (hit) return w;
+    }
+    return null;
+  }
   function walkStep(inp, dt) {
     const W = S.w;
     W.yaw -= inp.yaw || 0;
@@ -343,7 +363,7 @@
       const tl = V.len(t);
       t = tl > 1 ? V.mul(t, sp / tl) : V.mul(t, sp);
       W.v = V.lerp(W.v, t, Math.min(1, dt * 6));
-      W.swim = false;
+      W.swim = false; W.inPool = null; W.soak = false; W.crouch = 0;
       const d = V.mul(W.v, dt), n = Math.min(60, Math.max(1, Math.ceil(V.len(d) / 0.5))), q = W.p.slice();
       for (let k = 0; k < n; k++) {
         q[0] += d[0] / n; q[1] += d[1] / n; q[2] += d[2] / n;
@@ -358,17 +378,25 @@
     }
     const zone0 = zoneOf(W.p), g0 = groundAt(W.p, zone0);
     const deep = zone0 === 0 && SK.floorY(W.p[0], W.p[2]) < FLOAT;
-    W.swim = deep && W.p[1] <= FLOAT + 0.3;
+    const wz = waterZoneAt(W.p);
+    W.inPool = (wz && W.p[1] < wz.yWat + 0.08) ? wz : null;
+    const poolDeep = !!W.inPool && (W.inPool.yWat - W.inPool.yBot) >= 0.90 && W.p[1] <= W.inPool.yWat - 0.55;
     const grounded = W.p[1] <= g0 + 1e-3;
-    const sp = W.swim ? (inp.run ? 5 : 2.5) : (inp.run ? 12 : 5);
+    W.swim = (deep && W.p[1] <= FLOAT + 0.3) || (poolDeep && !grounded && (inp.ud || 0) !== 0);
+    // 屋内プール・ジャグジー・浴槽の中で Shift 長押し（または E の入浴切替）で湯船に浸かる・潜る
+    const wantCrouch = W.inPool ? ((inp.down || (inp.ud || 0) < 0) ? 1.18 : W.soak ? 0.88 : 0) : 0;
+    if (!W.inPool) W.soak = false;
+    W.crouch = (W.crouch || 0) + (wantCrouch - (W.crouch || 0)) * Math.min(1, dt * 8);
+    const sp = W.swim ? (inp.run ? 5 : 2.5) : W.inPool ? (inp.run ? 4.2 : 2.5) : (inp.run ? 12 : 5);
     let t = V.add(V.mul(f, inp.f || 0), V.mul(r, inp.s || 0));
     const tl = V.len(t);
     t = tl > 1 ? V.mul(t, sp / tl) : V.mul(t, sp);
     let vy = W.v[1];
-    const h2 = V.lerp([W.v[0], 0, W.v[2]], t, Math.min(1, dt * (W.swim ? 4 : grounded ? 12 : 3)));
+    const h2 = V.lerp([W.v[0], 0, W.v[2]], t, Math.min(1, dt * (W.swim || W.inPool ? 5 : grounded ? 12 : 3)));
     let jumped = false;
     if (W.swim) {
-      const want = (inp.ud || 0) < 0 ? -2 : clamp((FLOAT - W.p[1]) * 4, -2, 2);
+      const targetY = deep ? FLOAT : (W.inPool ? W.inPool.yWat - 1.12 : FLOAT);
+      const want = (inp.ud || 0) < 0 ? -2 : (inp.ud || 0) > 0 && W.inPool ? 2.5 : clamp((targetY - W.p[1]) * 4, -2, 2);
       vy += (want - vy) * Math.min(1, dt * 6);
     } else {
       vy -= COL.G * dt;
@@ -424,10 +452,10 @@
       if (s.deck === 1) {
         const canLeave = S.docked && !busy && S.region === 0;
         if (use) goDeck(2); else if (alt && canLeave) leaveShip(COL.player);
-        return 'エレベーター　E: 2階（ダイニング・乗員の個室・船長室・ブリッジ）へ' + (canLeave ? '　／　Q: 下船する（宇宙港ドックへ）' : '');
+        return 'エレベーター　E: 2階（カジノ・ダイニング・天文台・バイオラボ・個室・船長室・ブリッジ）へ' + (canLeave ? '　／　Q: 下船する（宇宙港ドックへ）' : '');
       }
       if (use || alt) goDeck(1);
-      return 'エレベーター　E: 1階（大広間・ラウンジ・客室・格納庫）へ　／　海とビーチへは 1階の後ろの自動ドアから（大階段でも下りられます）';
+      return 'エレベーター　E: 1階（大広間・美術館・噴水・パティスリー・スパ＆サウナ・格納庫）へ　／　海とビーチへは 1階の後ろの自動ドアから';
     }
     if (s.id === 'tv') {
       const on = COL.tvOn(s.tv);
@@ -447,10 +475,10 @@
       return 'E: 星図を開く（行き先を選んでワープ）';
     }
     if (s.id === 'craft') {
-      if (S.region === 0) return '採掘艇: コロニーのそばでは使えません（ワープした先の宙域で出撃します）';
-      if (busy) return '採掘艇: 移動中は出撃できません';
+      if (S.region === 0) return '大型重採掘艦: コロニーのそばでは使えません（ワープした先の宙域で出撃します）';
+      if (busy) return '大型重採掘艦: 移動中は出撃できません';
       if (use) launchCraft();
-      return 'E: 採掘艇で出撃する（惑星へも降りられます。1回に ' + ECON.CRAFT_HOLD + ' 個まで。母船の貨物室 ' + COL.holdCount(S.hold) + ' / ' + ECON.SHIP_HOLD + '）';
+      return 'E: 大型重採掘艦で出撃する（惑星へも降りられます。1回に ' + ECON.CRAFT_HOLD + ' 個まで・3連採掘レーザー／4門連装プラズマ砲・母船の貨物室 ' + COL.holdCount(S.hold) + ' / ' + ECON.SHIP_HOLD + '）';
     }
     if (s.id === 'jelly') {
       if (sv.jelly) return '光るレアクラゲが海を泳いでいます（夜はとくにきれいです）';
@@ -462,7 +490,96 @@
       }
       return 'E: 光るレアクラゲを海に放つ（' + COL.fmtCr(ECON.JELLY_PRICE) + '）';
     }
+    if (s.id === 'mood') {
+      if (use && SK.setMood) {
+        S.mood = ((S.mood || 0) + 1) % SK.MOODS.length;
+        const m = SK.setMood(S.mood);
+        if (COL.sfx) COL.sfx('coin', 0);
+        COL.toast('船内ムード照明を切り替えました\n【' + m.name + '】', 4);
+      }
+      const cur = SK.MOODS ? SK.MOODS[(S.mood || 0) % SK.MOODS.length].name : '';
+      return '船内ムード照明コントロール（現在: ' + cur + '）　E: 雰囲気を切り替える';
+    }
+    if (s.id === 'piano') {
+      if (use) {
+        playPianoChord();
+        COL.toast('グランドピアノの優しい和音が吹き抜けの大広間に響き渡りました ♪', 4);
+      }
+      return 'グランドピアノ特設ステージ　E: ピアノを奏でる';
+    }
+    if (s.id === 'sauna') {
+      if (use) {
+        COL.toast('白樺のアロマ水を熱石に注ぎました（ロウリュ）\n心地よい蒸気とヒノキの香りがサウナに広がります', 4.5);
+      }
+      return 'フィンランド式シダーサウナ　E: 熱石にアロマ水を注ぐ（ロウリュ）';
+    }
+    if (s.id === 'bar') {
+      if (use) {
+        const drinks = ['アクアリス・スターライト・シャンパン', 'ブルーラグーン・モクテル', '銀河の夕映えカクテル', '特選エスプレッソ・マティーニ'];
+        const d = drinks[Math.floor(Math.random() * drinks.length)];
+        COL.toast('海上サンセットバーで「' + d + '」を楽しみました\n透き通る海と星空を眺めながら優雅なひととき…', 5);
+      }
+      return '海上シャンパン・ガゼボ＆サンセットバー　E: 特製ドリンクを注文する';
+    }
+    if (s.id === 'roulette') {
+      if (use) {
+        const n = Math.floor(Math.random() * 37);
+        const reds = { 1:1,3:1,5:1,7:1,9:1,12:1,14:1,16:1,18:1,19:1,21:1,23:1,25:1,27:1,30:1,32:1,34:1,36:1 };
+        const col = n === 0 ? 'グリーン 0' : (reds[n] ? 'レッド ' : 'ブラック ') + n;
+        if (COL.sfx) COL.sfx('coin', 0);
+        COL.toast('VIP モンテカルロ・ルーレット回転中…\n結果は【 ' + col + ' 】！', 4.5);
+      }
+      return 'VIP モンテカルロ・ルーレット台　E: ルーレットを回す';
+    }
+    if (s.id === 'scope') {
+      if (use) {
+        const R = ECON.REGIONS[S.region];
+        const defs = PLN && PLN.CATALOG ? PLN.CATALOG[S.region] : null;
+        const pinfo = defs && defs.length ? '\n観測中の惑星: ' + defs.map(function (d) { return d.name + '（' + PLN.TYPES[d.type].label + '）'; }).join('・')
+                                          : '\n現在の宙域: ' + R.name + '（コロニー近傍の星雲と恒星を鮮明に観測中）';
+        COL.toast('大型赤道儀天体望遠鏡で深宇宙を観測しました' + pinfo, 6);
+      }
+      return '大型赤道儀・天体望遠鏡　E: 宇宙の星々と惑星を観測する';
+    }
+    if (s.id === 'medpod') {
+      if (use) {
+        if (COL.sfx) COL.sfx('warp', 0);
+        COL.toast('バイオリジェネレーション・スキャン完了\nバイタル正常・疲労回復100%・生体コンディション最適化済みです', 5);
+      }
+      return '未来メディカル再生ポッド　E: 全身生体スキャン＆リフレッシュを行う';
+    }
+    if (s.id === 'robot' && s.robot) {
+      if (use && COL.SHIP_ROBOTS) {
+        COL.toast(COL.SHIP_ROBOTS.talk(s.robot), 6);
+      }
+      return s.robot.spec.name + '　E: 話しかける';
+    }
+    if (s.id === 'shogi') {
+      if (use && COL.SHIP_SHOGI) COL.SHIP_SHOGI.openMenu();
+      return '将棋師範ヒューマノイド「棋導（キドウ）」　E: 話しかけて将棋を対局する（レベル1〜5）';
+    }
     return '';
+  }
+  let pianoCtx = null;
+  function playPianoChord() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!pianoCtx) pianoCtx = new AC();
+      if (pianoCtx.state === 'suspended') pianoCtx.resume();
+      const chords = [[261.63, 329.63, 392.00, 493.88, 587.33], [293.66, 369.99, 440.00, 554.37, 659.25], [220.00, 261.63, 329.63, 392.00, 493.88]];
+      const notes = chords[Math.floor(Math.random() * chords.length)];
+      const t0 = pianoCtx.currentTime;
+      notes.forEach(function (hz, k) {
+        const osc = pianoCtx.createOscillator(), g = pianoCtx.createGain();
+        osc.type = 'triangle'; osc.frequency.setValueAtTime(hz, t0 + k * 0.11);
+        g.gain.setValueAtTime(0.0001, t0 + k * 0.11);
+        g.gain.exponentialRampToValueAtTime(0.11, t0 + k * 0.11 + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + k * 0.11 + 1.6);
+        osc.connect(g); g.connect(pianoCtx.destination);
+        osc.start(t0 + k * 0.11); osc.stop(t0 + k * 0.11 + 1.65);
+      });
+    } catch (e) {}
   }
   function sleep(wake) {
     COL.fadeThen(function () {
@@ -487,13 +604,14 @@
       const md = document.getElementById('markDock'); if (md) md.style.display = 'none';
       if (p) { p.vel = [0, 0, 0]; }
       recordShip();
-      COL.toast('アクアリス号にようこそ\nビーチの奥の自動ドアから吹き抜けの大広間へ。大階段かエレベーターで2階（ダイニング・ブリッジ）へ行けます', 6);
+      COL.toast('アクアリス号にようこそ\n各所でヒューマノイドロボットのクルーがお出迎えします！\n1階右手には和モダン将棋サロン（5段階AI対局）も新設されました', 7);
     }, 300);
   }
   function leaveShip(p, silent) {
     const go = function () {
       COL.aboard = false; S.mode = 'walk';
       closeMapIfOpen();
+      if (COL.SHIP_SHOGI && COL.SHIP_SHOGI.isActive()) COL.SHIP_SHOGI.close();
       const w = toW(BOARD_L), r = Math.hypot(w[0], w[1]);
       p.pos = w; p.vel = [0, 0, 0]; p.fly = true; p.up = [-w[0] / r, -w[1] / r, 0]; p.pitch = 0;
       p.fwd = V.norm(V.sub([0, 0, -1], V.mul(p.up, V.dot([0, 0, -1], p.up))));
@@ -626,7 +744,7 @@
     S.vel = [0, 0, 0]; S.hyaw = 0; S.hpitch = 0; S.docked = false;
     const R = ECON.REGIONS[k];
     COL.toast(k === 0 ? 'コロニーのそばに着きました。自動でドックへ入港します'
-                      : R.name + 'に着きました\n2階の格納庫から採掘艇で出撃できます' + (R.enemies ? '\n⚠ 宇宙人の船がいます。気をつけて' : ''), 6);
+                      : R.name + 'に着きました\n1階の格納庫から大型重採掘艦で出撃できます' + (R.enemies ? '\n⚠ 宇宙人の船がいます。気をつけて' : ''), 6);
     recordShip(); COL.storeSave();
   }
   function sellHold() {
@@ -675,10 +793,20 @@
     return nearHome ? 'Q: 入港（自動でドックへ）　／　E: 席を立つ' : 'E: 席を立つ　／　行き先は 2階の星図で選べます';
   }
 
-  // ================= 採掘艇（惑星へ降りる船でもある） =================
-  //  飛び方は No Man's Sky と同じ（js/planet_fly.js）。宙域の惑星へ飛んでいって着陸し、降りて歩ける
+  // ================= 大型重採掘艦（惑星へ降りる船でもある） =================
+  //  飛び方は No Man's Sky と同じ（js/planet_fly.js）。3連収束採掘レーザー・4門連装プラズマ機関砲・自動回復シールド 200・高速パルスエンジン
+  const CRAFT_MAX_SHIELD = 200;
+  function craftLocalToW(C, a) {
+    const x = V.cross(C.u, C.f);
+    return [
+      C.pos[0] + x[0] * a[0] + C.u[0] * a[1] + C.f[0] * a[2],
+      C.pos[1] + x[1] * a[0] + C.u[1] * a[1] + C.f[1] * a[2],
+      C.pos[2] + x[2] * a[0] + C.u[2] * a[1] + C.f[2] * a[2],
+    ];
+  }
   function newCraft() {
-    const C = { pos: toW(HANGAR_L), vel: dirW([0, 0, 40]), cargo: {}, shield: 100, mineT: 0, target: null, cool: 0, t: 0, dead: 0, gun: 1 };
+    const C = { pos: toW(HANGAR_L), vel: dirW([0, 0, 75]), cargo: {}, shield: CRAFT_MAX_SHIELD, maxShield: CRAFT_MAX_SHIELD, shieldDelay: 0,
+                mineT: 0, target: null, cool: 0, t: 0, dead: 0, gun: 1, firingMine: false };
     PF.init(C, dirW([0, 0, 1]), dirW([0, 1, 0]));
     return C;
   }
@@ -689,14 +817,16 @@
       SS.craft.visible = true;
       hudEl.style.display = 'block';
       const pl = PLN.active() ? PLN.list.map(function (x) { return x.name; }).join('・') : '';
-      COL.toast('採掘艇で出撃しました\nマウス 向き ／ W 加速 ／ S 減速 ／ A D ロール ／ Shift ブースト ／ Space パルスエンジン\n' +
-                '隕石に機首を向けて 左クリック長押し（または F）で採掘 ／ 右クリック（または G）で機関砲\n' +
-                (pl ? 'この宙域の惑星（' + pl + '）へ降りられます。地面の近くで E を押すと着陸\n' : '') + '母船の船首の前の ◇ で E を押すと着艦', 9);
+      COL.toast('大型重採掘艦で出撃しました\nマウス 向き ／ W 前進 ／ S ブレーキ・後退（キーを離すと自動でピタッと停止） ／ A D ロール\n' +
+                'Shift+W ブースト ／ Space パルスエンジン ／ 左クリック・F 3連採掘レーザー ／ 右クリック・G プラズマ砲\n' +
+                (pl ? 'この宙域の惑星（' + pl + '）へ降りられます。地面の近くで E を押すと着陸\n' : '') + '母船の近く（220m以内）で E 着艦 ／ 1.2km以内で Q 自動着艦', 9);
     }, 300);
   }
   function endCraft(lostMsg) {
     const C = S.craft;
-    SS.craft.visible = false; SS.beam.visible = SS.spark.visible = false;
+    SS.craft.visible = false;
+    if (SS.setBeams) SS.setBeams(false); else SS.beam.visible = SS.spark.visible = false;
+    if (SS.setCraftFx) SS.setCraftFx(0, 0, false);
     if (heatFX) heatFX.visible = false;
     hudEl.style.display = 'none';
     hideMarks();
@@ -716,11 +846,23 @@
     COL.toast(lines.join('\n'), 8);
   }
   function landCraft() { COL.fadeThen(function () { endCraft(null); }, 300); }
-  // 採掘艇の模型を、いまの位置と向きに置く
+  // 大型重採掘艦の模型と推進炎・発光演出を、いまの位置と状態に合わせる
   function placeCraft(C) {
     const f = C.f, u = C.u, Xc = V.cross(u, f), p = C.pos;
     SS.craft.matrix.set(Xc[0], u[0], f[0], p[0], Xc[1], u[1], f[1], p[1], Xc[2], u[2], f[2], p[2], 0, 0, 0, 1);
     SS.craft.matrixWorldNeedsUpdate = true;
+    if (SS.setCraftFx) {
+      let thrust = 0;
+      if (C.state === 'takeoff') thrust = 1.25;
+      else if (C.state === 'land' || C.autoDock) thrust = 0.50;
+      else if (C.state === 'fly') {
+        if (C.pulse >= 1) thrust = 2.6;
+        else if (C.pulse > 0) thrust = 1.4;
+        else if (C.boost) thrust = 1.85;
+        else thrust = clamp(0.18 + Math.abs(C.speed) / 360, 0.18, 1.15);
+      }
+      SS.setCraftFx(thrust, C.firingMine ? 1.0 : 0.0, C.state !== 'landed');
+    }
     if (heatFX) {
       heatFX.visible = C.heat > 0.02;
       heatFX.material.uniforms.heat.value = Math.min(1, C.heat);
@@ -733,7 +875,8 @@
     S.foot = PF.makeFoot(C);
     S.foot.ship = C;
     S.mode = 'foot';
-    SS.beam.visible = SS.spark.visible = false;
+    if (SS.setBeams) SS.setBeams(false); else SS.beam.visible = SS.spark.visible = false;
+    if (SS.setCraftFx) SS.setCraftFx(0, 0, false);
     hideMarks();
     const pl = C.frame, T = pl.T;
     if (!COL.save.planetsVisited) COL.save.planetsVisited = {};
@@ -748,42 +891,106 @@
     hideMarks();
     COL.toast('船に乗りました\nW 長押し（または Space）で離陸', 3);
   }
-  const nearHangar = function (C) { return V.len(V.sub(C.pos, toW(HANGAR_L))) < 70 && C.t > 2; };
-  function craftStep(inp, dt, use) {
+  const dockDist = function (C) { return V.len(V.sub(C.pos, toW(HANGAR_L))); };
+  const nearHangar = function (C) { return !C.frame && C.t > 2.5 && (dockDist(C) < 220 || V.len(V.sub(C.pos, S.P)) < 260); };
+  const canAutoDock = function (C) { return !C.frame && C.t > 3 && dockDist(C) < 1200; };
+  function startAutoDock(C) {
+    const p0 = C.pos.slice(), p1 = toW(HANGAR_L), d = V.len(V.sub(p1, p0));
+    const lp0 = toL(p0);
+    let pm;
+    if (lp0[2] < SK.Z_BOW + 30) {
+      const sx = lp0[0] >= 0 ? Math.max(lp0[0], 135) : Math.min(lp0[0], -135);
+      const sy = clamp(lp0[1], 25, 110);
+      pm = toW([sx, sy, SK.Z_BOW + 125]);
+    } else {
+      pm = V.lerp(p0, p1, 0.5);
+    }
+    C.pulse = 0; C.pulseT = 0; C.heat = 0; C.mineLock = false; C.firingMine = false;
+    C.autoDock = { t: 0, T: clamp(d / 180 + 1.4, 1.8, 5.2), p0: p0, pm: pm, p1: p1 };
+  }
+  function autoDockStep(C, dt) {
+    const A = C.autoDock;
+    A.t += dt;
+    const k = Math.min(1, A.t / A.T), e = ease(k), u = 1 - e;
+    const np = [
+      u * u * A.p0[0] + 2 * u * e * A.pm[0] + e * e * A.p1[0],
+      u * u * A.p0[1] + 2 * u * e * A.pm[1] + e * e * A.p1[1],
+      u * u * A.p0[2] + 2 * u * e * A.pm[2] + e * e * A.p1[2],
+    ];
+    const mv = V.sub(np, C.pos), stepD = V.len(mv);
+    C.vel = V.mul(mv, 1 / Math.max(dt, 1e-4));
+    C.speed = V.len(C.vel);
+    C.pos = np;
+    const bowW = toW([0, 6, SK.Z_BOW]);
+    const toBow = V.sub(bowW, np), toBowD = V.len(toBow);
+    const dirMove = stepD > 1e-3 ? V.mul(mv, 1 / stepD) : C.f;
+    const dirBow = toBowD > 1e-3 ? V.mul(toBow, 1 / toBowD) : dirW([0, 0, -1]);
+    const blend = V.lerp(dirMove, dirBow, smooth(0.45, 0.95, k));
+    const wantF = V.len(blend) > 1e-4 ? V.norm(blend) : dirBow;
+    const fSeed = V.dot(C.f, wantF) < -0.98 ? V.norm(V.add(C.f, V.mul(C.r, 0.25))) : C.f;
+    C.f = V.norm(V.lerp(fSeed, wantF, Math.min(1, dt * 4.5)));
+    let wantU = V.sub(Y, V.mul(C.f, V.dot(Y, C.f)));
+    if (V.len(wantU) < 1e-4) wantU = V.sub(C.u, V.mul(C.f, V.dot(C.u, C.f)));
+    if (V.len(wantU) > 1e-4) {
+      const uTgt = V.norm(wantU);
+      const uSeed = V.dot(C.u, uTgt) < -0.98 ? V.norm(V.add(C.u, V.mul(C.r, 0.25))) : C.u;
+      C.u = V.norm(V.lerp(uSeed, uTgt, Math.min(1, dt * 4.5)));
+    }
+    C.r = V.norm(V.cross(C.f, C.u));
+    C.u = V.norm(V.cross(C.r, C.f));
+    C.lp = C.pos.slice(); C.lv = C.vel.slice(); C.lf = C.f.slice(); C.lu = C.u.slice();
+    placeCraft(C);
+    if (k >= 1) {
+      C.autoDock = null; C.vel = [0, 0, 0]; C.lv = [0, 0, 0]; C.speed = 0;
+      landCraft();
+    }
+  }
+  function craftStep(inp, dt, use, alt) {
     const C = S.craft;
     C.t += dt;
     if (C.dead) {
       C.dead += dt;
-      if (C.dead > 1.6 && C.dead < 100) { C.dead = 100; COL.fadeThen(function () { endCraft('採掘艇が大破しました…\n自動で母船に回収されました（積み荷は失われました）'); }, 400); }
+      if (C.dead > 1.6 && C.dead < 100) { C.dead = 100; COL.fadeThen(function () { endCraft('大型重採掘艦が大破しました…\n自動で母船に回収されました（積み荷は失われました）'); }, 400); }
       return '';
     }
+    if (C.autoDock) {
+      if ((inp.f || 0) !== 0) {
+        C.autoDock = null; C.vel = V.mul(C.vel, 0.25); C.lv = C.vel.slice(); C.speed *= 0.25;
+        COL.toast('自動着艦を解除しました', 2.5);
+      } else {
+        if (SS.setBeams) SS.setBeams(false);
+        autoDockStep(C, dt);
+        return '自動誘導で母船へ着艦中…（W / S で解除）';
+      }
+    }
     const atHangar = nearHangar(C);
+    const autoDockOk = canAutoDock(C);
     // ---- 飛ぶ・着陸・離陸（js/planet_fly.js） ----
     const fl = PF.step(C, inp, dt, use && !atHangar);
     if (fl.act === 'exit') { exitCraft(); return ''; }
     const flying = C.state === 'fly';
-    // 隕石・残骸・母船にはめり込まない（宙域の座標で。惑星のそばには無い）
+    // 隕石・残骸・母船にはめり込まない（大型船体に合わせて余裕 18m）
     if (!C.frame) {
       const obs = SS.rocks.concat(SS.wrecks || []);
       for (let k = 0; k < obs.length; k++) {
-        const a = obs[k], d = V.sub(C.pos, a.pos), l = V.len(d), lim = a.rad * (a.left === undefined || a.left > 0 ? 1.05 : 0.7) + 10;
-        if (l < lim && l > 1e-3) { const n = V.mul(d, 1 / l), vn = V.dot(C.vel, n); C.pos = V.add(a.pos, V.mul(n, lim)); if (vn < 0) C.vel = V.sub(C.vel, V.mul(n, vn)); if (C.pulse > 0) { C.pulse = 0; C.speed = Math.min(C.speed, 300); } }
+        const a = obs[k], d = V.sub(C.pos, a.pos), l = V.len(d), lim = a.rad * (a.left === undefined || a.left > 0 ? 1.05 : 0.7) + 18;
+        if (l < lim && l > 1e-3) { const n = V.mul(d, 1 / l), vn = V.dot(C.vel, n); C.pos = V.add(a.pos, V.mul(n, lim)); if (vn < 0) C.vel = V.sub(C.vel, V.mul(n, vn)); if (C.pulse > 0) { C.pulse = 0; C.speed = Math.min(C.speed, 400); } }
       }
       const lp = toL(C.pos);
-      if (hullPush(lp, 10)) { C.pos = toW(lp); C.vel = V.mul(C.vel, 0.5); C.speed *= 0.5; if (C.pulse > 0) C.pulse = 0; }
+      if (hullPush(lp, 18)) { C.pos = toW(lp); C.vel = V.mul(C.vel, 0.5); C.speed *= 0.5; if (C.pulse > 0) C.pulse = 0; }
       const lim = PLN.active() ? 3.0e6 : 9000;
       if (V.len(C.pos) > lim) { C.pos = V.mul(V.norm(C.pos), lim); if (C.pulse > 0) C.pulse = 0; }
       C.lp = C.pos.slice(); C.lv = C.vel.slice();
     }
     const b = { f: C.f, u: C.u, r: C.r };
-    // ねらう隕石
+    // ねらう隕石（射程 300m・広角自動ロックオン）
     let best = null, bestA = 1e9;
     if (flying && !C.frame) SS.rocks.forEach(function (a) {
       if (a.left <= 0) return;
       const d = V.sub(a.pos, C.pos), dist = V.len(d);
-      if (dist - a.rad > 170) return;
+      if (dist - a.rad > 300) return;
       const ang = Math.acos(clamp(V.dot(d, b.f) / dist, -1, 1));
-      if (ang < Math.atan2(a.rad, dist) + 0.22 && ang < bestA) { best = a; bestA = ang; }
+      if (ang < Math.atan2(a.rad, dist) + 0.30 && ang < bestA) { best = a; bestA = ang; }
     });
     C.target = best;
     const R = ECON.REGIONS[S.region];
@@ -794,13 +1001,13 @@
       const o = best.rare ? R.rare : R.ores[best.ore];
       const full = !best.rare && COL.holdCount(C.cargo) >= ECON.CRAFT_HOLD;
       if (full) note = '積み荷がいっぱいです。母船（◇）へ戻って着艦しましょう';
-      else if (!mining) note = (best.rare ? '★ ' : '') + o.name + '（1個 ' + COL.fmtCr(o.value) + '）残り ' + best.left + ' 個　／　左クリック長押し（または F）で採掘（採掘中は自動で止まります）';
+      else if (!mining) note = (best.rare ? '★ ' : '') + o.name + '（1個 ' + COL.fmtCr(o.value) + '）残り ' + best.left + ' 個　／　左クリック長押し（または F）で3連高速採掘';
       else {
         firing = true;
-        const need = best.rare ? 4 : 1.2;
+        const need = best.rare ? 2.0 : 0.65;
         C.mineT += dt;
         const q = Math.min(10, Math.floor(C.mineT / need * 10));
-        note = (best.rare ? '★ ' : '') + o.name + ' を採掘中 ' + '■'.repeat(q) + '□'.repeat(10 - q);
+        note = (best.rare ? '★ ' : '') + o.name + ' を高速採掘中 ' + '■'.repeat(q) + '□'.repeat(10 - q);
         if (C.mineT >= need) {
           C.mineT = 0; best.left--;
           C.cargo[o.id] = (C.cargo[o.id] | 0) + 1;
@@ -809,35 +1016,49 @@
         }
       }
     }
+    C.firingMine = firing;
     if (!firing) C.mineT = 0;
-    // 機関砲
+    // 両翼4門の連装重プラズマ機関砲（左右同時斉射＋軽量オートリード収束）
     C.cool -= dt;
     const shoot = flying && (mouseR || keyG || (mouseL && !best && document.pointerLockElement));
     if (shoot && C.cool <= 0) {
-      C.cool = 0.14; C.gun = -C.gun;
-      SS.fire(V.add(V.add(C.pos, V.mul(b.r, C.gun * 7.3)), V.mul(b.f, 2)), b.f, true);
+      C.cool = 0.11; C.gun = -C.gun;
+      const A = SK.CRAFT_ANCHORS;
+      const mL = craftLocalToW(C, C.gun > 0 ? A.gunL1 : A.gunL2);
+      const mR = craftLocalToW(C, C.gun > 0 ? A.gunR1 : A.gunR2);
+      // 照準付近（6.5°以内・2600m以内）に敵がいれば予測位置へ収束、無ければ前方 900m へ収束
+      let aimPt = V.add(C.pos, V.mul(b.f, 900)), bestEA = 0.115;
+      SS.enemies.forEach(function (e) {
+        if (!e.alive) return;
+        const d = V.sub(e.pos, C.pos), dist = V.len(d);
+        if (dist > 2600 || dist < 10) return;
+        const ang = Math.acos(clamp(V.dot(d, b.f) / dist, -1, 1));
+        if (ang < bestEA) { bestEA = ang; aimPt = V.add(e.pos, V.mul(e.vel, dist / 1600 * 0.85)); }
+      });
+      SS.fire(mL, V.norm(V.sub(aimPt, mL)), true, 1600, 1);
+      SS.fire(mR, V.norm(V.sub(aimPt, mR)), true, 1600, 1);
       if (COL.sfx) COL.sfx('laser', 0);
     }
-    // 採掘の光線
-    SS.beam.visible = SS.spark.visible = firing;
+    // 3連収束採掘プラズマレーザー（左右プロング先端＋中央ドリル砲）
     if (firing) {
-      const from = V.add(V.add(C.pos, V.mul(b.f, 7.2)), V.mul(b.u, 0.35));
-      const to = V.add(best.pos, V.mul(V.norm(V.sub(from, best.pos)), best.rad * 0.92));
-      const d = V.sub(to, from), len = V.len(d), y = V.mul(d, 1 / len);
-      let x = V.cross(y, [0, 1, 0]); if (V.len(x) < 1e-3) x = [1, 0, 0]; x = V.norm(x);
-      const z = V.cross(x, y), w = 0.5 + 0.25 * Math.sin(C.t * 40);
-      SS.beam.matrix.set(x[0] * w, y[0] * len, z[0] * w, from[0], x[1] * w, y[1] * len, z[1] * w, from[1], x[2] * w, y[2] * len, z[2] * w, from[2], 0, 0, 0, 1);
-      SS.beam.matrixWorldNeedsUpdate = true;
-      SS.spark.position.set(to[0], to[1], to[2]); SS.spark.scale.setScalar(2.2 + 1.2 * Math.sin(C.t * 31));
-    }
+      const A = SK.CRAFT_ANCHORS;
+      const fL = craftLocalToW(C, A.beamL), fR = craftLocalToW(C, A.beamR), fC = craftLocalToW(C, A.beamC);
+      const to = V.add(best.pos, V.mul(V.norm(V.sub(fC, best.pos)), best.rad * 0.92));
+      SS.setBeams(true, [fL, fR, fC], to, C.t);
+    } else if (SS.setBeams) SS.setBeams(false);
     placeCraft(C);
-    // 着艦
+    // 着艦（母船の近くなら E で即着艦、1.2km 以内なら Q で自動誘導着艦）
     if (atHangar && flying) {
       if (use) { landCraft(); return ''; }
-      return 'E: 着艦する（採掘物を母船の貨物室へ）';
+      const hasCargo = COL.holdCount(C.cargo) > 0;
+      if (C.t < 8 && !hasCargo) return 'W 前進 ／ S 後退（キーを離すと自動停止）　／　E: 母船へ戻る';
+      return 'E: 母船に着艦する' + (hasCargo ? '（採掘物を貨物室へ）' : '');
     }
+    if (autoDockOk && flying && alt) { startAutoDock(C); return ''; }
     if (fl.text) return fl.text;
-    return note || (!C.frame && COL.holdCount(C.cargo) === 0 && !PLN.active() ? '隕石に近づいて機首を向けると採掘できます' : '');
+    if (note) return note;
+    if (autoDockOk && flying && C.t > 6) return '母船に接近中（あと ' + Math.round(dockDist(C)) + ' m）　Q: 自動着艦 ／ キーを離すと停止';
+    return !C.frame && COL.holdCount(C.cargo) === 0 && !PLN.active() ? '隕石に近づいて機首を向けると3連採掘レーザーで掘れます' : '';
   }
   // 惑星の上を歩いているとき
   function footStep(inp, dt, use, call) {
@@ -850,13 +1071,13 @@
     placeCraft(C);
     const d = C.frame === Fo.pl ? V.len(V.sub(C.lp, Fo.p)) : 1e9;
     if (Fo.hot > 0) return '溶岩は熱すぎて近づけません';
-    if (d < 10 && C.state === 'landed') {
+    if (d < 25 && C.state === 'landed') {
       if (use) { boardCraft(); return ''; }
-      return 'E: 船に乗る';
+      return 'E: 大型重採掘艦に乗る';
     }
     if (call) {
       if (C.state === 'land') return '船が向かっています…';
-      if (d < 60) return '船はすぐそばにあります';
+      if (d < 75) return '船はすぐそばにあります';
       const why = PF.summon(C, Fo);
       COL.toast(why || '船を呼びました。目の前に着陸します', 3);
       return '';
@@ -870,21 +1091,27 @@
   COL.shipStep = function (p, inp, dt, use, alt, call) {
     S.t += dt;
     if (PLN.active()) PLN.tick();                 // 惑星の自転（このフレームの中では同じ回転を使う）
-    if (mapOpen) { inp = { f: 0, s: 0, ud: 0, yaw: 0, pitch: 0 }; use = alt = call = false; }
+    const shogiActive = !!(COL.SHIP_SHOGI && COL.SHIP_SHOGI.isActive());
+    if (mapOpen || shogiActive) { inp = { f: 0, s: 0, ud: 0, yaw: 0, pitch: 0 }; use = alt = call = false; }
     if (S.auto) autoStep(dt);
     if (COL.isFading()) use = alt = call = false;
     let text = '', fade = false;
     doorStep(dt);
-    if (S.mode === 'walk') {
+    if (S.mode === 'shogi') {
+      text = '';
+    } else if (S.mode === 'walk') {
       walkStep(inp, dt);
       // 個室・船長室に入ったら名前を出す
       const rm = SK.roomAt ? SK.roomAt(S.w.p) : null;
       if (rm !== S.room) { S.room = rm; if (rm) COL.toast(rm.name, 2.2); }
       const s = nearSpot();
       if (s) { text = spotAction(s, use, alt); fade = s.id === 'tv' && COL.tvOn(s.tv); }     // fade: テレビを見ている間の案内（じっとしていると消える。app.js）
-      else if (S.auto) text = S.auto.kind === 'warp' ? 'ワープ中…' : S.auto.kind === 'undock' ? '発進中…' : '入港中…';
+      else if (S.w.inPool) {
+        if (use) S.w.soak = !S.w.soak;
+        text = S.w.inPool.name + '　E: ' + (S.w.soak ? '立ち上がる' : '湯船に浸かる') + '（Shift で深く潜る）';
+      } else if (S.auto) text = S.auto.kind === 'warp' ? 'ワープ中…' : S.auto.kind === 'undock' ? '発進中…' : '入港中…';
     } else if (S.mode === 'helm') text = helmStep(inp, dt, use, alt);
-    else if (S.mode === 'craft' && S.craft) text = craftStep(inp, dt, use);
+    else if (S.mode === 'craft' && S.craft) text = craftStep(inp, dt, use, alt);
     else if (S.mode === 'foot' && S.foot) text = footStep(inp, dt, use, call);
     // 宙域の動き（敵・弾・爆発）
     if (S.region !== 0) {
@@ -892,8 +1119,16 @@
       const res = SS.update(dt, S.t, C ? { pos: C.pos, vel: C.vel } : null);
       if (C && res.dmg) {
         C.shield -= res.dmg;
+        C.shieldDelay = 3.5;
         if (COL.sfx) COL.sfx('hurt', 0);
-        if (C.shield <= 0) { C.shield = 0; C.dead = 0.001; SS.boom(C.pos, 30); SS.craft.visible = false; SS.beam.visible = SS.spark.visible = false; }
+        if (C.shield <= 0) {
+          C.shield = 0; C.dead = 0.001; SS.boom(C.pos, 55); SS.craft.visible = false;
+          if (SS.setBeams) SS.setBeams(false); else SS.beam.visible = SS.spark.visible = false;
+          if (SS.setCraftFx) SS.setCraftFx(0, 0, false);
+        }
+      } else if (C && C.shield < C.maxShield) {
+        C.shieldDelay = Math.max(0, (C.shieldDelay || 0) - dt);
+        if (C.shieldDelay <= 0) C.shield = Math.min(C.maxShield, C.shield + 14 * dt);
       }
       if (res.kills) {
         const R = ECON.REGIONS[S.region], b = (R.bounty || 0) * res.kills;
@@ -924,14 +1159,15 @@
     } else if (S.mode === 'craft' && S.craft) {
       const C = S.craft, R = ECON.REGIONS[S.region], parts = [];
       for (const id in C.cargo) if (C.cargo[id] > 0) parts.push(ECON.ITEMS[id].name + ' ' + C.cargo[id]);
-      const sh = Math.max(0, Math.round(C.shield));
-      hudEl.textContent = '採掘艇　' + R.name + '\n' +
+      const sh = Math.max(0, Math.round(C.shield)), maxSh = C.maxShield || CRAFT_MAX_SHIELD;
+      const shBars = Math.ceil(sh / maxSh * 10), regen = sh < maxSh && (C.shieldDelay || 0) <= 0 ? ' ⚡回復中' : '';
+      hudEl.textContent = '大型重採掘艦　' + R.name + '\n' +
         PF.hudLines(C).join('\n') + '\n' +
-        'シールド ' + '■'.repeat(Math.ceil(sh / 10)) + '□'.repeat(10 - Math.ceil(sh / 10)) + ' ' + sh + '%\n' +
+        'シールド ' + '■'.repeat(shBars) + '□'.repeat(10 - shBars) + ' ' + sh + ' / ' + maxSh + regen + '\n' +
         '積み荷　 ' + COL.holdCount(C.cargo) + ' / ' + ECON.CRAFT_HOLD + (parts.length ? '（' + parts.join('・') + '）' : '') + '\n' +
         '売値の見込み ' + COL.fmtCr(COL.holdValue(C.cargo)) + '\n' +
         (C.frame ? '' : 'レア反応 ' + (SS.rare ? 'あり（◆ の方向）' : 'なし') + (R.enemies ? '　敵 ' + SS.enemiesLeft() + ' 機' : '') + '\n') +
-        PF.helpText(C) + '\n左クリック長押し・F 採掘 ／ 右クリック・G 機関砲';
+        PF.helpText(C) + '\n左クリック長押し・F 3連採掘レーザー ／ 右クリック・G 連装プラズマ砲';
     } else if (S.mode === 'foot' && S.foot) {
       const Fo = S.foot, pl = Fo.pl, T = pl.T, C = S.craft, fuel = Math.round(Fo.fuel * 10);
       const alt = V.len(Fo.p) - pl.R - (pl.sea || 0);
@@ -951,14 +1187,15 @@
              '宙域　 ' + ECON.REGIONS[S.region].name + '\n' +
              '貨物室 ' + COL.holdCount(S.hold) + ' / ' + ECON.SHIP_HOLD + '（' + COL.fmtCr(COL.holdValue(S.hold)) + '）';
     }
-    const where = S.mode === 'craft' ? '採掘艇' + (S.craft && S.craft.frame ? '・惑星' + S.craft.frame.name + (S.craft.atmo ? 'の空' : 'のそば') : '') : S.mode === 'helm' ? '2階・操縦席' : ZONE_NAME[zoneOf(S.w.p)] + (S.room ? '・' + S.room.name : '') + (S.w.swim ? '・水泳' : S.w.fly ? '・飛行' : '');
+    const where = S.mode === 'shogi' ? '1階・和モダン将棋サロン' : S.mode === 'craft' ? '採掘艇' + (S.craft && S.craft.frame ? '・惑星' + S.craft.frame.name + (S.craft.atmo ? 'の空' : 'のそば') : '') : S.mode === 'helm' ? '2階・操縦席' : ZONE_NAME[zoneOf(S.w.p)] + (S.room ? '・' + S.room.name : '') + (S.w.swim ? '・水泳' : S.w.inPool ? '・' + S.w.inPool.name : S.w.fly ? '・飛行' : '');
     return '場所　 宇宙船アクアリス号・' + where + '\n' +
            '宙域　 ' + ECON.REGIONS[S.region].name + (S.docked ? '（宇宙港ドックに停泊中）' : '') + '\n' +
            '貨物室 ' + COL.holdCount(S.hold) + ' / ' + ECON.SHIP_HOLD + '（' + COL.fmtCr(COL.holdValue(S.hold)) + '）';
   };
   COL.shipModeName = function () {
+    if (S.mode === 'shogi') return '将棋対局';
     if (S.mode === 'foot' && S.foot) return S.foot.swim ? '水泳' : S.foot.jet ? 'ジェットパック' : '徒歩';
-    return S.mode === 'craft' ? '採掘艇・' + (S.craft ? PF.modeName(S.craft) : '') : S.mode === 'helm' ? '操縦' : S.w.fly ? '飛行' : S.w.swim ? '水泳' : '徒歩';
+    return S.mode === 'craft' ? '採掘艇・' + (S.craft ? (S.craft.autoDock ? '自動着艦中' : PF.modeName(S.craft)) : '') : S.mode === 'helm' ? '操縦' : S.w.fly ? '飛行' : S.w.swim ? '水泳' : S.w.inPool ? S.w.inPool.name : '徒歩';
   };
   // Space を「二回押し」で別の働きにしない（採掘艇のパルスエンジン・惑星のジェットパック）。app.js から
   COL.shipWantsSpace = function () { return COL.aboard && (S.mode === 'craft' || S.mode === 'foot'); };
@@ -971,7 +1208,7 @@
     const zone = zoneOf(S.w.p), lp = SK.U.camL.value;
     const nearSea = S.mode === 'walk' && zone === 0 ? Math.max(0.3, 1 - Math.max(0, lp.z - 15) / 40) : 0;
     const C = S.craft, Fo = S.foot;
-    const v = S.mode === 'craft' && C ? Math.min(C.speed, 600) : V.len(S.vel);
+    const v = S.mode === 'craft' && C ? Math.min(Math.abs(C.speed), 600) : V.len(S.vel);
     // 惑星の風（大気のある星の地表・大気の中を飛んでいるとき。突入の炎の音も）
     let wind = 0;
     if (S.mode === 'foot' && Fo && Fo.pl.T.atmo) wind = 0.1 + 0.08 * Math.min(1, V.len(Fo.v) / 10) + (Fo.jet ? 0.05 : 0);
@@ -984,15 +1221,17 @@
   // ================= カメラと、描く前の準備 =================
   COL.shipCamera = function (camera) {
     let near = 0.1;
-    if (S.mode === 'helm') {
+    if (S.mode === 'shogi' && COL.SHIP_SHOGI) {
+      near = COL.SHIP_SHOGI.camera(camera, toW, Y);
+    } else if (S.mode === 'helm') {
       const o = COL.shipCamOffset;                // 確認用: ?hcam=x,y,z（船の座標でのカメラの位置。船の中心を見る）
       const cp = o ? toW(o) : V.add(V.add(S.P, V.mul(Z, -620)), V.mul(Y, 210)), tg = o ? toW([0, 10, 0]) : V.add(V.add(S.P, V.mul(Z, 200)), V.mul(Y, 20));
       camera.position.set(cp[0], cp[1], cp[2]); camera.up.set(Y[0], Y[1], Y[2]); camera.lookAt(tg[0], tg[1], tg[2]);
       near = 2;
     } else if (S.mode === 'craft' && S.craft) {
-      // 後ろ上から追いかける。惑星のそばでは惑星の座標で決めて、地面の下に入らないようにする
+      // 大型重採掘艦の後ろ上からダイナミックに追いかける（翼幅 34m と4基エンジン推進炎が映える距離）
       const C = S.craft, pl = C.frame;
-      let cp = V.add(V.add(C.lp, V.mul(C.lf, -46)), V.mul(C.lu, 13)), tg = V.add(V.add(C.lp, V.mul(C.lf, 60)), V.mul(C.lu, 4)), up = C.lu;
+      let cp = V.add(V.add(C.lp, V.mul(C.lf, -66)), V.mul(C.lu, 18.5)), tg = V.add(V.add(C.lp, V.mul(C.lf, 80)), V.mul(C.lu, 5)), up = C.lu;
       if (pl) {
         const cr = V.len(cp), cd = V.mul(cp, 1 / cr), g = PLN.floorR(pl, cd) + 2.5;
         if (cr < g) cp = V.mul(cd, g);
@@ -1013,7 +1252,7 @@
       PLN.setLamp(pl, d, 1 / 60);                 // 夜は自動で明かりが点く
     } else {
       const W = S.w, cp = Math.cos(W.pitch);
-      const e = toW([W.p[0], W.p[1] + COL.EYE, W.p[2]]), d = dirW([Math.sin(W.yaw) * cp, Math.sin(W.pitch), Math.cos(W.yaw) * cp]);
+      const e = toW([W.p[0], W.p[1] + COL.EYE - (W.crouch || 0), W.p[2]]), d = dirW([Math.sin(W.yaw) * cp, Math.sin(W.pitch), Math.cos(W.yaw) * cp]);
       let sh = [0, 0, 0];
       if (S.warpK > 0.2) sh = V.mul(dirW([Math.sin(S.t * 53), Math.sin(S.t * 71), 0]), 0.04 * S.warpK);
       camera.position.set(e[0] + sh[0], e[1] + sh[1], e[2] + sh[2]); camera.up.set(Y[0], Y[1], Y[2]);
@@ -1025,8 +1264,14 @@
     camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
     // 目印
     if (S.mode === 'craft' && S.craft) {
-      const C = S.craft, b = { f: C.f, u: C.u }, hw = toW(HANGAR_L);
-      mark(marks.ship, hw, '◇ 母船（着艦） ' + PF.km(V.len(V.sub(C.pos, hw))), camera);
+      const C = S.craft, b = { f: C.f, u: C.u }, hw = toW(HANGAR_L), hd = V.len(V.sub(C.pos, hw));
+      if (nearHangar(C)) {
+        marks.ship.style.color = '#7effb2';
+        mark(marks.ship, hw, '◎ 母船・着艦OK！（E で着艦） ' + PF.km(hd), camera);
+      } else {
+        marks.ship.style.color = '#9fe8ff';
+        mark(marks.ship, hw, '◇ 母船（着艦） ' + PF.km(hd) + (canAutoDock(C) ? ' ［Q 自動着艦］' : ''), camera);
+      }
       const pm = PF.planetMarks(C);
       for (let k = 0; k < marks.planets.length; k++) { if (pm[k]) mark(marks.planets[k], pm[k].pos, pm[k].label, camera); else marks.planets[k].style.display = 'none'; }
       marks.craft.style.display = 'none';
@@ -1041,7 +1286,7 @@
       for (; n < marks.enemy.length; n++) marks.enemy[n].style.display = 'none';
     } else if (S.mode === 'foot' && S.foot && S.craft) {
       const Fo = S.foot, C = S.craft, d = V.len(V.sub(C.lp, Fo.p));
-      if (d > 25) mark(marks.craft, V.add(C.pos, V.mul(C.u, 3)), '▽ 船 ' + PF.km(d), camera); else marks.craft.style.display = 'none';
+      if (d > 38) mark(marks.craft, V.add(C.pos, V.mul(C.u, 8)), '▽ 大型重採掘艦 ' + PF.km(d), camera); else marks.craft.style.display = 'none';
     } else if (COL.aboard) hideMarks();
   };
   // 描く前に毎フレーム呼ぶ（乗っていなくても）: 照明・水・生き物・ワープの光
@@ -1065,14 +1310,17 @@
     U.skySunC.value.setRGB((1.0) * sk, (0.55 + 0.42 * warm) * sk, (0.30 + 0.60 * warm) * sk);
     U.skyAmbC.value.setRGB(0.05 + 0.45 * day, 0.07 + 0.49 * day, 0.13 + 0.55 * day);
     U.wfogC.value.setRGB(0.05, 0.32, 0.42).multiplyScalar(0.18 + 0.82 * day);
-    // カメラが船の中（ガラスの球か本体の部屋）にいるか、水の中か
+    // カメラが船の中（ガラスの球か本体の部屋）にいるか、水の中か（海または屋内プール・ジャグジー・浴槽）
     const inside = SK.insideShip(cl[0], cl[1], cl[2]);
+    const poolEye = inside ? waterZoneAt(cl) : null;
+    const inPoolUw = !!poolEye && cl[1] < poolEye.yWat;
+    if (inPoolUw) U.wfogC.value.setRGB(0.08, 0.42, 0.56);
     U.inDomeK.value = inside ? 1 : 0;
-    U.wmode.value = inside ? (cl[2] < SK.DOOR_Z && cl[1] < 0 && SK.floorY(cl[0], cl[2]) < 0 ? 2 : 1) : 0;
+    U.wmode.value = inside ? ((cl[2] < SK.DOOR_Z && cl[1] < 0 && SK.floorY(cl[0], cl[2]) < 0) || inPoolUw ? 2 : 1) : 0;
     U.engineK.value = S.auto ? 0.8 : clamp(V.len(S.vel) / 120, 0.15, 1);
     const dist = V.len(V.sub(cam, S.P));
     root.visible = (S.region !== 0 || COL.aboard || (dist < 9000 && cam[2] < 200)) && dist < 90000;      // コロニーの中からと、惑星へ降りて遠く離れたときは描かない
-    SK.update(dt, U.time.value, dist < 520, M);
+    SK.update(dt, U.time.value, dist < 520, M, (COL.aboard && S.mode === 'walk') ? S.w.p : null);
     // ワープの光。採掘艇のパルスエンジンでも、進む向きに星が流れる
     const C = S.mode === 'craft' ? S.craft : null, pk = C && C.pulse > 0 ? (C.pulse >= 1 ? 0.42 : C.pulse * 0.5) : 0;
     if (pk > S.warpK) SS.setWarp(pk, C.f); else SS.setWarp(S.warpK, Z);
@@ -1096,6 +1344,9 @@
     S.hold = sv.shipHold || {}; sv.shipHold = S.hold;
     SK.setJelly(sv.jelly); SK.setWarpHolo(sv.warpOwned);
     S.auto = null; S.craft = null; S.foot = null; S.mode = 'walk'; S.warpK = 0; SS.craft.visible = false; if (heatFX) heatFX.visible = false;
+    if (COL.SHIP_SHOGI && COL.SHIP_SHOGI.isActive()) COL.SHIP_SHOGI.close();
+    if (SS.setBeams) SS.setBeams(false);
+    if (SS.setCraftFx) SS.setCraftFx(0, 0, false);
     const a = sv.shipAt;
     if (!a || !sv.shipOwned) {
       COL.aboard = false; S.region = 0; S.docked = true; SS.enter(0, 0); placeIn(mainScene); setPose(DOCK_P, Q_DOCK);
@@ -1154,6 +1405,10 @@
     if (o.y !== undefined) S.w.p[1] = o.y;
     if (o.helm) sitHelm();
     if (o.fly) S.w.fly = true;
+    if (o.shogi && COL.SHIP_SHOGI) {
+      COL.SHIP_SHOGI.startMatch(3);
+      if (o.shogiDemo) setTimeout(function () { COL.SHIP_SHOGI.debugDemoMove(); }, 350);
+    }
     if (o.craft && S.region) {
       S.craft = newCraft(); S.craft.vel = [0, 0, 0]; S.craft.speed = 0; PF.syncRC(S.craft);
       S.mode = 'craft'; SS.craft.visible = true; hudEl.style.display = 'block';

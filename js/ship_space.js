@@ -230,9 +230,159 @@
       }
       gl_FragColor = vec4(c, 1.0);
     }`;
+  // 大型重採掘艦の専用 PBR 宇宙・惑星シェーダー（cslot 0:外装白 1:チタン装甲 2:黒機構 3:工業オレンジ 4:金 5:クロム 6:サファイアガラス 7:シアン発光 8:アンバー発光 9:航行灯）
+  const CRAFT_VS = `
+    attribute float cslot;
+    attribute float ao;
+    varying vec3 vL, vN, vC, vVd;
+    varying float vSlot, vAo;
+    void main() {
+      vec4 mv = modelViewMatrix * vec4(position, 1.0);
+      vec3 mvNeg = -mv.xyz;
+      // viewMatrix^T * (-mv.xyz) で惑星上（数十万m先）でも誤差ゼロの視線ベクトルを得る
+      vVd = vec3(dot(viewMatrix[0].xyz, mvNeg), dot(viewMatrix[1].xyz, mvNeg), dot(viewMatrix[2].xyz, mvNeg));
+      vL = position;
+      vN = normalize(mat3(modelMatrix) * normal);
+      vSlot = cslot; vAo = ao;
+      vC = vec3(1.0);
+      #ifdef USE_COLOR
+        vC = color;
+      #endif
+      gl_Position = projectionMatrix * mv;
+    }`;
+  const CRAFT_FS = `
+    uniform vec3 sunW, sunC, ambC;
+    uniform float time, craftThrust, craftMining;
+    varying vec3 vL, vN, vC, vVd;
+    varying float vSlot, vAo;
+    float panelGrid(vec2 p, float per, float w) {
+      vec2 g = abs(fract(p / per - 0.5) - 0.5) * per;
+      vec2 fw = fwidth(p) + 1e-4;
+      vec2 a = (1.0 - smoothstep(vec2(w) - fw, vec2(w) + fw, g)) * clamp(w * 2.0 / fw, 0.0, 1.0);
+      return max(a.x, a.y);
+    }
+    vec3 craftEnv(vec3 R) {
+      float up = R.y * 0.5 + 0.5, sd = max(dot(R, sunW), 0.0);
+      vec3 sky = mix(ambC * 0.55 + vec3(0.03, 0.04, 0.07), ambC * 1.85 + vec3(0.10, 0.16, 0.28), up);
+      sky += vec3(0.08, 0.14, 0.24) * exp(-abs(R.y) * 5.0);
+      return sky + sunC * (pow(sd, 8.0) * 0.22 + pow(sd, 64.0) * 1.1 + pow(sd, 600.0) * 5.0);
+    }
+    void main() {
+      vec3 N = normalize(vN), Vd = normalize(vVd);
+      int s = int(vSlot + 0.5);
+      // 発光系（推進炉・パルスリング・採掘コイル・航行灯）
+      if (s == 7) {
+        float pulse = 0.88 + 0.12 * sin(time * 7.0 + vL.z * 0.6);
+        float boost = 1.0 + craftThrust * 0.72;
+        vec3 c = mix(vC, vec3(0.82, 0.97, 1.0), clamp(craftThrust * 0.28, 0.0, 0.75)) * (1.75 * pulse * boost);
+        gl_FragColor = vec4(c, 1.0); return;
+      }
+      if (s == 8) {
+        float m = 0.88 + 0.12 * sin(time * (6.0 + craftMining * 22.0) + vL.z * 1.2);
+        vec3 c = mix(vC, vec3(1.0, 0.94, 0.68), craftMining * 0.55) * (1.7 + craftMining * 1.8) * m;
+        gl_FragColor = vec4(c, 1.0); return;
+      }
+      if (s == 9) {
+        float strobe = 0.65 + 0.55 * pow(max(0.0, sin(time * 4.2)), 6.0);
+        gl_FragColor = vec4(vC * (1.65 * strobe), 1.0); return;
+      }
+      vec3 base = vC;
+      float metal = 0.0, gloss = 0.55, shin = 140.0, ks = 0.05;
+      // 遠方でチラつかない微細な航空宇宙パネルライン
+      vec3 na = abs(N);
+      vec2 pq = na.y > 0.55 ? vL.xz : (na.x > na.z ? vL.zy : vL.xy);
+      float seam = panelGrid(pq, 2.6, 0.018) * clamp(1.0 - length(fwidth(vL)) * 1.4, 0.0, 1.0);
+      if (s == 0) {
+        base *= 1.0 - 0.11 * seam;
+        metal = 0.14; gloss = 0.68; shin = 190.0; ks = 0.06;
+      } else if (s == 1) {
+        base *= 1.0 - 0.14 * seam;
+        metal = 0.68; gloss = 0.58; shin = 100.0; ks = 0.25;
+      } else if (s == 2) {
+        metal = 0.55; gloss = 0.35; shin = 65.0; ks = 0.18;
+      } else if (s == 3) {
+        base *= 1.0 - 0.10 * seam;
+        metal = 0.28; gloss = 0.65; shin = 160.0; ks = 0.08;
+      } else if (s == 4) {
+        metal = 0.96; gloss = 0.92; shin = 180.0; ks = 0.92;
+      } else if (s == 5) {
+        metal = 1.0; gloss = 1.0; shin = 320.0; ks = 0.98;
+      } else if (s == 6) {
+        // サファイア装甲キャノピー: 強い鏡面フレネル反射＋微かな内部ホロ計器光
+        metal = 0.18; gloss = 1.0; shin = 360.0; ks = 0.12;
+      }
+      float ao = mix(0.26, 1.0, vAo);
+      float ndl = max(dot(N, sunW), 0.0);
+      float fill = max(dot(N, normalize(-sunW + vec3(0.0, 0.55, 0.25))), 0.0);
+      float nv = max(dot(N, Vd), 0.0);
+      vec3 H = normalize(sunW + Vd);
+      vec3 amb = (ambC * 1.85 + vec3(0.07, 0.09, 0.13)) * (0.65 + 0.35 * N.y) + ambC * 0.45 * fill;
+      vec3 diff = base * (amb * ao + sunC * ndl * (0.35 + 0.65 * ao)) * (1.0 - metal * 0.82);
+      vec3 F0 = mix(vec3(ks), base, metal);
+      vec3 F = F0 + (1.0 - F0) * pow(1.0 - nv, 5.0);
+      vec3 spec = sunC * pow(max(dot(N, H), 0.0), shin) * (shin + 8.0) / 38.0 * ndl * F * (0.4 + 0.6 * ao);
+      vec3 env = craftEnv(reflect(-Vd, N)) * gloss * F * (0.35 + 0.65 * ao);
+      vec3 c = diff + spec + env;
+      // 宇宙空間でシルエットが引き立つ微かなリム光
+      c += (ambC * 0.9 + vec3(0.12, 0.22, 0.34)) * pow(1.0 - nv, 3.2) * (0.28 + 0.25 * ao);
+      if (s == 6) {
+        c += vec3(0.06, 0.32, 0.46) * (0.35 + 0.65 * pow(1.0 - nv, 2.2));
+        c += vec3(0.10, 0.48, 0.62) * smoothstep(9.0, 11.4, vL.z) * 0.35;
+      }
+      gl_FragColor = vec4(c, 1.0);
+    }`;
+  // 4基エンジンのボリューム風プラズマ推進炎シェーダー
+  const PLUME_VS = `
+    varying vec2 vUv;
+    varying vec3 vN, vV;
+    void main() {
+      vUv = uv;
+      vec4 mv = modelViewMatrix * vec4(position, 1.0);
+      vN = normalize(normalMatrix * normal);
+      vV = normalize(-mv.xyz);
+      gl_Position = projectionMatrix * mv;
+    }`;
+  const PLUME_FS = `
+    uniform float time, craftThrust;
+    varying vec2 vUv;
+    varying vec3 vN, vV;
+    void main() {
+      // vUv.y: 1.0 = ノズル出口 → 0.0 = 炎の先端
+      float tip = smoothstep(0.0, 0.88, vUv.y);
+      float root = smoothstep(1.0, 0.86, vUv.y);
+      float rim = pow(abs(dot(normalize(vN), normalize(vV))), 0.65);
+      float wave = 0.78 + 0.22 * sin(vUv.y * 26.0 - time * 42.0) * sin(vUv.x * 18.85 + time * 19.0);
+      float core = pow(vUv.y, 2.4) * pow(rim, 1.4);
+      vec3 col = mix(vec3(0.12, 0.58, 1.0), vec3(0.82, 0.97, 1.0), clamp(core * 1.4 + craftThrust * 0.2, 0.0, 1.0));
+      float inten = tip * root * rim * wave * (0.45 + 0.65 * craftThrust);
+      gl_FragColor = vec4(col * inten * 1.45, 1.0);
+    }`;
+  // 3連収束採掘プラズマレーザーのアニメーションシェーダー
+  const BEAM_VS = `
+    varying vec2 vUv;
+    varying vec3 vN, vV;
+    void main() {
+      vUv = uv;
+      vec4 mv = modelViewMatrix * vec4(position, 1.0);
+      vN = normalize(normalMatrix * normal);
+      vV = normalize(-mv.xyz);
+      gl_Position = projectionMatrix * mv;
+    }`;
+  const BEAM_FS = `
+    uniform float time;
+    varying vec2 vUv;
+    varying vec3 vN, vV;
+    void main() {
+      float core = pow(abs(dot(normalize(vN), normalize(vV))), 0.85);
+      float flow = 0.72 + 0.28 * sin(vUv.y * 38.0 - time * 32.0);
+      float ends = smoothstep(0.0, 0.04, vUv.y) * smoothstep(1.0, 0.95, vUv.y);
+      vec3 col = mix(vec3(1.0, 0.42, 0.06), vec3(1.0, 0.96, 0.72), pow(core, 1.8));
+      gl_FragColor = vec4(col * (0.65 + 1.15 * core) * flow * ends, 1.0);
+    }`;
 
   const UL = { sunW: { value: new THREE.Vector3(0, 0, -1) }, sunC: { value: new THREE.Color(1, 1, 1) }, ambC: { value: new THREE.Color(0.1, 0.1, 0.1) } };
-  const UT = { time: { value: 0 }, warpK: { value: 0 }, warpDir: { value: new THREE.Vector3(0, 0, -1) }, region: { value: 1 } };
+  const UT = { time: { value: 0 }, warpK: { value: 0 }, warpDir: { value: new THREE.Vector3(0, 0, -1) }, region: { value: 1 },
+               craftThrust: { value: 0.4 }, craftMining: { value: 0.0 } };
   function sm(vs, fs, extra, opts) {
     const u = {};
     for (const k in UL) u[k] = UL[k];
@@ -300,28 +450,87 @@
     wreckGeo = wreckPieceGeo();
     deadMat = sm(ROCK_VS, ROCK_FS, { oreCol: { value: new THREE.Color(0.3, 0.3, 0.3) }, rockCol: { value: new THREE.Color(0.3, 0.3, 0.3) }, rare: { value: 0 }, vein: { value: 0 } });
     SS.objMat = sm(OBJ_VS, OBJ_FS, null, { vertexColors: true });
+    SS.craftMat = sm(CRAFT_VS, CRAFT_FS, null, { vertexColors: true, extensions: { derivatives: true } });
     SS.alienGeo = alienGeo();
-    // 採掘艇（飛んでいる方）
-    const mb = new SK.MB();
-    SK.craftParts(mb, new THREE.Matrix4(), 3);
-    SS.craft = new THREE.Mesh(mb.build(), SS.objMat);
+    // 大型重採掘艦（Blender 生成メッシュ＋専用 PBR シェーダー＋4基エンジンのプラズマ推進炎）
+    SS.craft = new THREE.Mesh(SK.buildCraftGeo({ mode: 'space' }), SS.craftMat);
     SS.craft.matrixAutoUpdate = false; SS.craft.visible = false; SS.craft.frustumCulled = false;
     scene.add(SS.craft);
-    // 採掘の光線と火花
-    const bg = new THREE.CylinderGeometry(0.4, 0.4, 1, 6, 1, true); bg.translate(0, 0.5, 0);
-    const bm = new THREE.MeshBasicMaterial({ color: 0xffa040, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, side: THREE.DoubleSide });
-    SS.beam = new THREE.Mesh(bg, bm); SS.beam.matrixAutoUpdate = false; SS.beam.frustumCulled = false; SS.beam.visible = false; SS.beam.renderOrder = 12;
-    SS.spark = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 1), bm); SS.spark.visible = false; SS.spark.renderOrder = 12;
-    scene.add(SS.beam); scene.add(SS.spark);
-    // 弾と爆発
-    const boltGeo = new THREE.BoxGeometry(0.6, 0.6, 1); boltGeo.translate(0, 0, -0.5);
-    const pm = new THREE.MeshBasicMaterial({ color: 0x60e0ff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+    // 4基の推進炎コーン（ノズルから -z 向きに伸びる。速度・ブースト・パルスに応じて伸縮）
+    const plumeGeo = new THREE.CylinderGeometry(1.0, 0.06, 1.0, 16, 1, true);
+    plumeGeo.rotateX(Math.PI / 2); plumeGeo.translate(0, 0, -0.5);
+    const plumeMat = sm(PLUME_VS, PLUME_FS, null, { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const A = SK.CRAFT_ANCHORS;
+    SS.plumes = [
+      { pos: A.engInL,  r: 1.18, len: 10.5 },
+      { pos: A.engInR,  r: 1.18, len: 10.5 },
+      { pos: A.engOutL, r: 0.86, len: 8.2 },
+      { pos: A.engOutR, r: 0.86, len: 8.2 },
+    ].map(function (cfg) {
+      const m = new THREE.Mesh(plumeGeo, plumeMat);
+      m.position.set(cfg.pos[0], cfg.pos[1], cfg.pos[2]);
+      m.renderOrder = 12; m.frustumCulled = false;
+      SS.craft.add(m);
+      return { mesh: m, r: cfg.r, len: cfg.len };
+    });
+    SS.setCraftFx = function (thrust, mining, flying) {
+      UT.craftThrust.value = thrust;
+      UT.craftMining.value = mining;
+      const on = flying && thrust > 0.04;
+      const scLen = 0.25 + thrust * 0.95;
+      const scRad = 0.82 + Math.min(0.45, thrust * 0.16);
+      for (let i = 0; i < SS.plumes.length; i++) {
+        const pl = SS.plumes[i];
+        pl.mesh.visible = on;
+        if (on) pl.mesh.scale.set(pl.r * scRad, pl.r * scRad, pl.len * scLen);
+      }
+    };
+    // 3連収束採掘プラズマレーザーと火花・衝撃リング
+    const bg = new THREE.CylinderGeometry(0.45, 0.65, 1, 10, 1, true); bg.translate(0, 0.5, 0);
+    const bm = sm(BEAM_VS, BEAM_FS, null, { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    SS.beams = [0, 1, 2].map(function () {
+      const m = new THREE.Mesh(bg, bm);
+      m.matrixAutoUpdate = false; m.frustumCulled = false; m.visible = false; m.renderOrder = 12;
+      scene.add(m);
+      return m;
+    });
+    SS.beam = SS.beams[0];
+    const spMat = new THREE.MeshBasicMaterial({ color: 0xffb84d, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
+    SS.spark = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 2), spMat); SS.spark.visible = false; SS.spark.renderOrder = 12;
+    SS.sparkRing = new THREE.Mesh(new THREE.RingGeometry(0.72, 1.0, 24), new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, side: THREE.DoubleSide }));
+    SS.sparkRing.visible = false; SS.sparkRing.renderOrder = 12;
+    scene.add(SS.spark); scene.add(SS.sparkRing);
+    SS.setBeams = function (on, fromList, to, t) {
+      SS.spark.visible = SS.sparkRing.visible = on;
+      for (let k = 0; k < SS.beams.length; k++) {
+        const m = SS.beams[k];
+        if (!on || !fromList || !fromList[k]) { m.visible = false; continue; }
+        m.visible = true;
+        const from = fromList[k], d = V.sub(to, from), len = V.len(d), y = V.mul(d, 1 / Math.max(len, 1e-4));
+        let x = V.cross(y, [0, 1, 0]); if (V.len(x) < 1e-3) x = [1, 0, 0]; x = V.norm(x);
+        const z = V.cross(x, y), baseW = k === 2 ? 0.95 : 0.62, w = baseW + 0.22 * Math.sin(t * 42 + k * 2.1);
+        m.matrix.set(x[0] * w, y[0] * len, z[0] * w, from[0], x[1] * w, y[1] * len, z[1] * w, from[1], x[2] * w, y[2] * len, z[2] * w, from[2], 0, 0, 0, 1);
+        m.matrixWorldNeedsUpdate = true;
+      }
+      if (on) {
+        SS.spark.position.set(to[0], to[1], to[2]);
+        SS.spark.scale.setScalar(3.4 + 1.5 * Math.sin(t * 33));
+        SS.sparkRing.position.set(to[0], to[1], to[2]);
+        const ph = (t * 2.6) % 1;
+        SS.sparkRing.scale.setScalar(2.4 + ph * 8.5);
+        SS.sparkRing.material.opacity = (1 - ph) * 0.85;
+        if (fromList && fromList[2]) SS.sparkRing.lookAt(fromList[2][0], fromList[2][1], fromList[2][2]);
+      }
+    };
+    // 弾と爆発（大型採掘艦の連装重プラズマ機関砲向けにプレイヤー弾枠を 80 に拡張）
+    const boltGeo = new THREE.BoxGeometry(0.75, 0.75, 1); boltGeo.translate(0, 0, -0.5);
+    const pm = new THREE.MeshBasicMaterial({ color: 0x78f0ff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
     const em = new THREE.MeshBasicMaterial({ color: 0xff40c0, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
-    for (let k = 0; k < 80; k++) {
-      const m = new THREE.Mesh(boltGeo, k < 40 ? pm : em);
+    for (let k = 0; k < 120; k++) {
+      const m = new THREE.Mesh(boltGeo, k < 80 ? pm : em);
       m.matrixAutoUpdate = false; m.visible = false; m.frustumCulled = false; m.renderOrder = 12;
       scene.add(m);
-      boltPool.push({ mesh: m, on: false, player: k < 40, p: [0, 0, 0], v: [0, 0, 0], life: 0 });
+      boltPool.push({ mesh: m, on: false, player: k < 80, p: [0, 0, 0], v: [0, 0, 0], life: 0, dmg: 1 });
     }
     const sg = new THREE.IcosahedronGeometry(1, 2);
     for (let k = 0; k < 8; k++) {
@@ -416,11 +625,11 @@
   };
 
   // ================= 弾・爆発 =================
-  SS.fire = function (from, dir, player, speed) {
+  SS.fire = function (from, dir, player, speed, dmg) {
     const pool = boltPool.filter(function (b) { return b.player === player && !b.on; });
     if (!pool.length) return;
     const b = pool[0];
-    b.on = true; b.p = from.slice(); b.v = V.mul(dir, speed || (player ? 1100 : 480)); b.life = player ? 1.6 : 3.2;
+    b.on = true; b.p = from.slice(); b.v = V.mul(dir, speed || (player ? 1600 : 480)); b.life = player ? 2.0 : 3.2; b.dmg = dmg || 1;
     b.mesh.visible = true;
   };
   SS.boom = function (p, size) {
@@ -505,16 +714,16 @@
       let hit = b.life <= 0;
       if (!hit) for (let q = 0; q < SS.rocks.length && !hit; q++) if (segHit(a, nb, SS.rocks[q].pos, SS.rocks[q].rad * 0.85)) hit = true;
       if (!hit && b.player) SS.enemies.forEach(function (e) {
-        if (hit || !e.alive || !segHit(a, nb, e.pos, 16)) return;
-        hit = true; e.hp--; e.hitT = 0.4;
+        if (hit || !e.alive || !segHit(a, nb, e.pos, 18)) return;
+        hit = true; e.hp -= (b.dmg || 1); e.hitT = 0.4;
         if (COL.sfx) COL.sfx('hit', 0);
         if (e.mode === 'patrol') e.mode = 'attack';
-        if (e.hp <= 0) { e.alive = false; e.mesh.visible = false; SS.boom(e.pos, 50); res.kills++; }
+        if (e.hp <= 0) { e.alive = false; e.mesh.visible = false; SS.boom(e.pos, 55); res.kills++; }
       });
-      if (!hit && !b.player && craft && segHit(a, nb, craft.pos, 9)) { hit = true; res.dmg += R.dmg || 8; }
+      if (!hit && !b.player && craft && segHit(a, nb, craft.pos, 14)) { hit = true; res.dmg += R.dmg || 8; }
       if (hit) { b.on = false; b.mesh.visible = false; return; }
       b.p = nb;
-      placeAlong(b.mesh, nb, V.norm(b.v), b.player ? 18 : 12, b.player ? 1.0 : 1.6);
+      placeAlong(b.mesh, nb, V.norm(b.v), b.player ? 26 : 12, b.player ? 1.35 : 1.6);
     });
     // 爆発
     boomPool.forEach(function (b) {

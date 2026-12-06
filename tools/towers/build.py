@@ -245,9 +245,384 @@ def ringTilt(m):
     ob = lib.ring(m, 'glow', (0, 0, 0), 0.5, 0.012, 64, 5, r=(math.radians(18), 0, 0))
 
 
+# ---------------- 追加の多彩な高層ビル本体（Blender 造形 10種） ----------------
+def _gherkin_r(t):
+    """ガーキン型（砲弾・流線ドーム）の半径プロファイル"""
+    return 0.5 * (0.76 + 0.24 * math.sin(math.pi * min(1.0, t * 1.12))) * math.sqrt(max(0.02, 1.0 - max(0.0, (t - 0.84) / 0.165) ** 2.2))
+
+
+def twOcta(m):
+    """アール・デコ調の八角セットバック高層塔（くっきりした4段の段差棚＋縦の付け柱リブ）"""
+    # 4段のくっきりしたセットバック高さと倍率（平らな段差棚をつくる）
+    tiers = [(0.0, 1.00), (0.47, 1.00), (0.48, 0.88), (0.71, 0.88), (0.72, 0.74), (0.87, 0.74), (0.88, 0.58), (1.00, 0.54)]
+    nseg = 48
+    bm = bmesh.new()
+    rings = []
+    for (t, sc) in tiers:
+        row = []
+        for k in range(nseg):
+            a = TAU * k / nseg
+            octa = 1.0 / max(abs(math.cos(a)), abs(math.sin(a)), (abs(math.cos(a)) + abs(math.sin(a))) * 0.72)
+            flute = 1.0 + 0.055 * math.cos(8 * a)
+            r = 0.47 * octa * flute * sc
+            row.append(bm.verts.new((math.sin(a) * r, t, math.cos(a) * r)))
+        rings.append(row)
+    for j in range(len(rings) - 1):
+        for k in range(nseg):
+            k1 = (k + 1) % nseg
+            bm.faces.new([rings[j][k], rings[j][k1], rings[j + 1][k1], rings[j + 1][k]])
+    bm.faces.new(list(reversed(rings[0])))
+    bm.faces.new(rings[-1])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    me = lib._mesh_from_bm(bm, True)
+    lib.auto_smooth(me, 36)
+    m.obj(me, 'body')
+
+
+def twSail(m):
+    """帆船の帆のように優雅に張り出す曲面高層タワー（ブルジュ・アル・アラブ風）"""
+    def shape(t, a):
+        # 後ろは平らに近い緩やかな弧、前は高く膨らむ帆のカーブ
+        belly = 0.72 + 0.28 * math.sin(math.pi * (t ** 0.78))
+        taper = 1.0 - 0.42 * (t ** 1.65)
+        c, s = math.cos(a), math.sin(a)
+        rx = 0.48 * taper * (0.88 + 0.12 * belly)
+        if c >= 0:
+            z = c * 0.50 * belly * (1.0 - 0.28 * t * t)
+            x = s * rx * (1.0 - 0.35 * c)
+        else:
+            z = c * 0.28 * (1.0 - 0.20 * t)
+            x = s * rx
+        return x, z - 0.08 * t
+    loft(m, 'body', shape, 14, 24, sharp=48)
+
+
+def twDiamond(m):
+    """カットダイヤモンドのような多面体クリスタル高層ビル（層ごとに切子面が反転）"""
+    def shape(t, a):
+        # 6層のダイヤモンド多面体ファセット
+        seg_t = t * 5.0
+        k = int(min(4, seg_t))
+        f = seg_t - k
+        phase = (math.pi / 8.0) * (f if k % 2 == 0 else (1.0 - f))
+        aa = a + phase
+        # 8角形ファセット
+        s8 = math.cos(math.pi / 8.0) / max(0.2, math.cos(((aa % (TAU / 8.0)) - math.pi / 8.0)))
+        bulge = 1.0 + 0.06 * math.sin(math.pi * f)
+        taper = 1.0 - 0.24 * (t ** 1.3)
+        r = 0.46 * s8 * bulge * taper
+        return math.sin(a) * r, math.cos(a) * r
+    loft(m, 'body', shape, 15, 16, sharp=22)
+
+
+def twSpiral(m):
+    """上海タワー風・二重外皮スパイラル三角タワー（120°ねじれ＋縦の空中アトリウム溝）"""
+    def shape(t, a):
+        tw = math.radians(120) * t
+        aa = (a - tw) % TAU
+        # 角丸三角形＋1辺に深いV字スカイアトリウムの切れ込み
+        tri = 0.84 + 0.16 * math.cos(3 * aa)
+        notch = 0.22 * math.exp(-((aa - math.pi) / 0.26) ** 2)
+        taper = 1.0 - 0.30 * t
+        r = 0.50 * (tri - notch) * taper
+        return math.sin(a) * r, math.cos(a) * r
+    loft(m, 'body', shape, 15, 28, sharp=42)
+
+
+def twBamboo(m):
+    """台北101風・8段の逆台形がリズミカルに重なるバンブー／パゴダ超高層塔"""
+    N = 7
+    prof = [(0, 0)]
+    for k in range(N):
+        t0 = k / N
+        t1 = (k + 1) / N
+        base_s = 1.0 - 0.26 * t0
+        r_bot = 0.40 * base_s
+        r_top = 0.49 * base_s
+        prof.append((r_bot, t0 + 0.004))
+        prof.append((r_top, t1 - 0.012))
+        prof.append((r_top * 0.88, t1 - 0.003))
+    prof.append((0.26, 1.0))
+    prof.append((0, 1.0))
+    # 八角形（角を面取りした四角）で押し出す
+    bm = bmesh.new()
+    rings = []
+    nseg = 16
+    for (rr, yy) in prof:
+        if rr <= 1e-6:
+            rings.append([bm.verts.new((0, yy, 0))])
+        else:
+            row = []
+            for k in range(nseg):
+                a = TAU * k / nseg + math.pi / 16.0
+                # 角丸四角断面に寄せる
+                sc = sq(a, 5.0) * 0.84
+                row.append(bm.verts.new((math.sin(a) * rr * sc, yy, math.cos(a) * rr * sc)))
+            rings.append(row)
+    for j in range(len(rings) - 1):
+        A, Bv = rings[j], rings[j + 1]
+        for k in range(nseg):
+            k1 = (k + 1) % nseg
+            if len(A) == 1 and len(Bv) == 1:
+                continue
+            elif len(A) == 1:
+                bm.faces.new([A[0], Bv[k1], Bv[k]])
+            elif len(Bv) == 1:
+                bm.faces.new([A[k], A[k1], Bv[0]])
+            else:
+                bm.faces.new([A[k], A[k1], Bv[k1], Bv[k]])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    me = lib._mesh_from_bm(bm, True)
+    lib.auto_smooth(me, 32)
+    m.obj(me, 'body')
+
+
+def twArch(m):
+    """凱旋門／巨大スカイゲート型アーチ超高層（2本の脚＋上部の空中ブリッジ＋中央の巨大な吹き抜け窓）"""
+    # 2本の外向きテーパー脚 + 上部スカイブリッジを正確な周長UV（シーム重複頂点）付きで作成
+    def add_prism(cx, cz, wx0, wz0, wx1, wz1, y0, y1):
+        bm = bmesh.new()
+        lo = [(-wx0, -wz0), (wx0, -wz0), (wx0, wz0), (-wx0, wz0), (-wx0, -wz0)]
+        hi = [(-wx1, -wz1), (wx1, -wz1), (wx1, wz1), (-wx1, wz1), (-wx1, -wz1)]
+        per = [0.0, 2.0 * wx0, 2.0 * (wx0 + wz0), 2.0 * (2.0 * wx0 + wz0), 4.0 * (wx0 + wz0)]
+        vl = [bm.verts.new((cx + x, y0, cz + z)) for (x, z) in lo]
+        vh = [bm.verts.new((cx + x, y1, cz + z)) for (x, z) in hi]
+        for k in range(4):
+            bm.faces.new([vl[k], vl[k + 1], vh[k + 1], vh[k]])
+        bm.faces.new([vl[3], vl[2], vl[1], vl[0]])
+        bm.faces.new([vh[0], vh[1], vh[2], vh[3]])
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+        me = lib._mesh_from_bm(bm, True)
+        lib.auto_smooth(me, 30)
+        ob = m.obj(me, 'body')
+        ua = ob.data.attributes.new('u', 'FLOAT', 'POINT')
+        for vi in range(len(ob.data.vertices)):
+            ua.data[vi].value = per[vi % 5]
+    # 左脚・右脚（y = 0..0.72）
+    add_prism(-0.31, 0.0, 0.17, 0.34, 0.145, 0.30, 0.0, 0.72)
+    add_prism(0.31, 0.0, 0.17, 0.34, 0.145, 0.30, 0.0, 0.72)
+    # 貫通する上部スカイブリッジ（y = 0.72..0.96）＋頂部段差クラウン（0.96..1.0）
+    add_prism(0.0, 0.0, 0.46, 0.31, 0.42, 0.28, 0.72, 0.96)
+    add_prism(0.0, 0.0, 0.30, 0.20, 0.24, 0.16, 0.96, 1.00)
+    # 中間層の細いガラス連絡ブリッジ（y = 0.40..0.46）
+    add_prism(0.0, 0.0, 0.20, 0.14, 0.20, 0.14, 0.40, 0.46)
+
+
+def twLotus(m):
+    """6枚花弁の蓮華バイオタワー（くびれた胴体から頂部に向かって優雅に花開く）"""
+    def shape(t, a):
+        petal = 0.80 + 0.20 * abs(math.cos(3 * a))
+        waist = 0.76 + 0.24 * ((t - 0.45) / 0.55) ** 2
+        bloom = 1.0 + 0.16 * (max(0.0, t - 0.65) / 0.35) ** 1.4 * (1.0 - max(0.0, t - 0.92) / 0.08 * 0.45)
+        r = 0.46 * petal * waist * bloom
+        return math.sin(a) * r, math.cos(a) * r
+    loft(m, 'body', shape, 14, 30, sharp=48)
+
+
+def twGherkin(m):
+    """ガーキン（30セントメリー・アクス）風の流線形砲弾ドーム高層塔"""
+    prof = [(0, 0)]
+    for j in range(15):
+        t = j / 14.0
+        prof.append((_gherkin_r(t), t))
+    prof.append((0, 1.0))
+    lib.lathe(m, 'body', (0, 0, 0), prof, 24, sharp=60)
+
+
+def twSlant(m):
+    """斜めに鋭くカットされた超高層オベリスク（シャード／リーデンホール風・真っ直ぐな斜め屋根）"""
+    bm = bmesh.new()
+    ny, nseg = 8, 20
+    rings = []
+    for j in range(ny + 1):
+        t = j / ny
+        row = []
+        for k in range(nseg):
+            a = TAU * k / nseg
+            sc = sq(a, 6.0) * 0.85
+            tap = 1.0 - 0.18 * t
+            x = math.sin(a) * 0.46 * sc * tap
+            z = math.cos(a) * 0.42 * sc * tap
+            # +Z 側が 0.68、-Z 側が 1.00 まで真っ直ぐ滑らかに斜めカット
+            zn = math.cos(a) * sc
+            y_top = 0.84 - 0.16 * zn
+            y = t * y_top
+            row.append(bm.verts.new((x, y, z)))
+        rings.append(row)
+    for j in range(ny):
+        for k in range(nseg):
+            k1 = (k + 1) % nseg
+            bm.faces.new([rings[j][k], rings[j][k1], rings[j + 1][k1], rings[j + 1][k]])
+    bm.faces.new(list(reversed(rings[0])))
+    bm.faces.new(rings[-1])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    me = lib._mesh_from_bm(bm, True)
+    lib.auto_smooth(me, 35)
+    m.obj(me, 'body')
+
+
+def twTwinTwist(m):
+    """DNA二重らせんのように2本の細い塔が絡み合いながら昇る超高層ツインコア"""
+    ny, nseg = 14, 12
+    for side in (0, 1):
+        bm = bmesh.new()
+        rings, uvals = [], []
+        for j in range(ny + 1):
+            t = j / ny
+            ang = math.pi * t + side * math.pi
+            cx = math.sin(ang) * 0.24 * (1.0 - 0.22 * t)
+            cz = math.cos(ang) * 0.24 * (1.0 - 0.22 * t)
+            rad = 0.22 * (1.0 - 0.25 * t)
+            row = []
+            for k in range(nseg + 1):
+                a = TAU * (k % nseg) / nseg
+                row.append(bm.verts.new((cx + math.sin(a) * rad, t, cz + math.cos(a) * rad)))
+                uvals.append((k / nseg) * TAU * rad)
+            rings.append(row)
+        for j in range(ny):
+            for k in range(nseg):
+                bm.faces.new([rings[j][k], rings[j][k + 1], rings[j + 1][k + 1], rings[j + 1][k]])
+        bm.faces.new([rings[0][k] for k in range(nseg - 1, -1, -1)])
+        bm.faces.new([rings[-1][k] for k in range(nseg)])
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+        me = lib._mesh_from_bm(bm, True)
+        lib.auto_smooth(me, 50)
+        ob = m.obj(me, 'body')
+        ua = ob.data.attributes.new('u', 'FLOAT', 'POINT')
+        for vi in range(len(ob.data.vertices)):
+            ua.data[vi].value = uvals[vi]
+    # 2本のらせんを繋ぐ3層の空中連絡デッキ
+    for ty in (0.30, 0.58, 0.84):
+        lib.cyl(m, 'body', (0, ty, 0), 0.36 * (1.0 - 0.20 * ty), 0.025, seg=14, bev=0.0)
+
+
+# ---------------- 追加の凝った外骨格・クラウン・尖塔（8種） ----------------
+def exoCage(m):
+    """矩形高層ビルを包む巨大X字ダイアゴナル鋼鉄外骨格（ジョン・ハンコック／中国銀行風）"""
+    S = 0.510
+    for sx in (-S, S):
+        for sz in (-S, S):
+            lib.box(m, 'frame', (sx, 0.5, sz), (0.038, 1.0, 0.038), bev=0.0, seg=1)
+    nb = 4
+    for b in range(nb):
+        y0, y1 = b / nb, (b + 1) / nb
+        for face in range(4):
+            if face == 0:
+                p00, p10, p01, p11 = (-S, y0, S), (S, y0, S), (-S, y1, S), (S, y1, S)
+            elif face == 1:
+                p00, p10, p01, p11 = (-S, y0, -S), (S, y0, -S), (-S, y1, -S), (S, y1, -S)
+            elif face == 2:
+                p00, p10, p01, p11 = (S, y0, -S), (S, y0, S), (S, y1, -S), (S, y1, S)
+            else:
+                p00, p10, p01, p11 = (-S, y0, -S), (-S, y0, S), (-S, y1, -S), (-S, y1, S)
+            lib.tube(m, 'frame', [p00, p11], 0.0115, 3, caps=False)
+            lib.tube(m, 'frame', [p10, p01], 0.0115, 3, caps=False)
+        # 水平ベルトトラス（縦方向に引き伸ばされてもスリムな断面）
+        if b > 0:
+            lib.box(m, 'frame', (0, y0, S), (2 * S + 0.02, 0.0055, 0.028), bev=0.0, seg=1)
+            lib.box(m, 'frame', (0, y0, -S), (2 * S + 0.02, 0.0055, 0.028), bev=0.0, seg=1)
+            lib.box(m, 'frame', (S, y0, 0), (0.028, 0.0055, 2 * S + 0.02), bev=0.0, seg=1)
+            lib.box(m, 'frame', (-S, y0, 0), (0.028, 0.0055, 2 * S + 0.02), bev=0.0, seg=1)
+
+
+def exoCageG(m):
+    """X字外骨格の水平ベルトに沿って走る光のライン"""
+    S = 0.518
+    for b in (1, 2, 3, 4):
+        y = b / 4.0
+        pts = [(-S, y, -S), (S, y, -S), (S, y, S), (-S, y, S), (-S, y, -S)]
+        tube_u(m, 'glow', pts, 0.0028, 3)
+
+
+def spireDeco(m):
+    """アール・デコ調の階段状サンバースト王冠＆尖塔（クライスラー／エンパイア風）"""
+    # 4段のセットバック八角冠＋8本の湾曲金属リブ＋細長い尖塔
+    tiers = [(0.48, 0.0, 0.16), (0.36, 0.16, 0.34), (0.24, 0.34, 0.50), (0.13, 0.50, 0.64)]
+    for (r, y0, y1) in tiers:
+        lib.cyl(m, 'frame', (0, y0, 0), r, y1 - y0, seg=8, bev=0.0, rad2=r * 0.88)
+    for k in range(8):
+        a = k * TAU / 8.0
+        pts = [(math.sin(a) * (0.49 * (1 - t) + 0.04 * t), t * 0.66, math.cos(a) * (0.49 * (1 - t) + 0.04 * t)) for t in (0.0, 0.33, 0.66, 1.0)]
+        lib.tube(m, 'frame', pts, 0.018, 3, caps=True, rads=[0.022, 0.016, 0.011, 0.006])
+    lib.cyl(m, 'frame', (0, 0.62, 0), 0.055, 0.38, seg=6, bev=0.0, rad2=0.008)
+
+
+def spireDecoG(m):
+    """アール・デコ王冠の段ごとに輝くシャンパンゴールドの光輪と頂点ビーコン"""
+    for (r, y) in ((0.485, 0.15), (0.365, 0.33), (0.245, 0.49), (0.135, 0.63)):
+        lib.lathe(m, 'glow', (0, 0, 0), [(r, y - 0.012), (r, y + 0.012)], 12)
+    lib.cyl(m, 'glow', (0, 0.90, 0), 0.024, 0.11, seg=6, bev=0.0, rad2=0.006)
+
+
+def skyFin(m):
+    """現代高層ビルの頂部を飾る2枚の優雅な曲面帆フィン（クレスト翼）＋連結ビーム"""
+    for sd in (-1, 1):
+        pts = []
+        for j in range(9):
+            t = j / 8.0
+            z = -0.46 + 0.92 * t
+            y = math.sin(math.pi * (t ** 0.75)) * 0.96
+            pts.append((sd * 0.38, y, z))
+        # 下辺から上弧へ曲面フィン板を構成
+        bm = bmesh.new()
+        bot = [bm.verts.new((sd * 0.38, 0.0, p[2])) for p in pts]
+        top = [bm.verts.new(p) for p in pts]
+        for j in range(len(pts) - 1):
+            bm.faces.new([bot[j], bot[j + 1], top[j + 1], top[j]])
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+        me = lib._mesh_from_bm(bm, True)
+        ob = m.obj(me, 'frame')
+        so = ob.modifiers.new('sol', 'SOLIDIFY')
+        so.thickness = 0.045
+        so.offset = 0.0
+        lib.bake(ob)
+    for z in (-0.22, 0.0, 0.22):
+        lib.tube(m, 'frame', [(-0.38, 0.55, z), (0.38, 0.55, z)], 0.016, 3, caps=False)
+
+
+def skyFinG(m):
+    """頂部クレスト翼の上縁に沿って流れる光ライン"""
+    for sd in (-1, 1):
+        pts = [(sd * 0.38, math.sin(math.pi * ((j / 8.0) ** 0.75)) * 0.985, -0.46 + 0.92 * j / 8.0) for j in range(9)]
+        tube_u(m, 'glow', pts, 0.012, 3)
+
+
+def diagrid(m):
+    """ガーキン型ドームタワーに密着する曲線ダイアグリッド鋼鉄外骨格"""
+    n, turns = 10, 0.55
+    for d in (-1, 1):
+        for k in range(n):
+            pts = []
+            for j in range(10):
+                t = j / 9.0
+                r = _gherkin_r(t) + 0.008
+                a = TAU * k / n + d * TAU * turns * t
+                pts.append((math.sin(a) * r, t, math.cos(a) * r))
+            lib.tube(m, 'frame', pts, 0.0068, 3, caps=False)
+    for j in (2, 5, 7):
+        t = j / 9.0
+        lib.ring(m, 'frame', (0, t, 0), _gherkin_r(t) + 0.008, 0.007, 20, 3)
+
+
+def skyGardenRing(m):
+    """高層ビルの中腹を囲む片持ち展望スカイデッキリング（ガラス手すり＋テーパー軒下）"""
+    lib.lathe(m, 'frame', (0, 0, 0), [
+        (0.32, -0.05), (0.48, -0.02), (0.50, 0.0), (0.50, 0.024),
+        (0.47, 0.024), (0.47, 0.01), (0.32, 0.01), (0.32, -0.05)
+    ], 24, sharp=35)
+    for k in range(8):
+        a = k * TAU / 8.0
+        lib.tube(m, 'frame', [(math.sin(a) * 0.31, -0.05, math.cos(a) * 0.31),
+                              (math.sin(a) * 0.48, 0.0, math.cos(a) * 0.48)], 0.010, 3, caps=False)
+
+
 MAKERS = {'twTwist': twTwist, 'twPod': twPod, 'twFlare': twFlare, 'twTri': twTri, 'twBlade': twBlade,
+          'twOcta': twOcta, 'twSail': twSail, 'twDiamond': twDiamond, 'twSpiral': twSpiral, 'twBamboo': twBamboo,
+          'twArch': twArch, 'twLotus': twLotus, 'twGherkin': twGherkin, 'twSlant': twSlant, 'twTwinTwist': twTwinTwist,
           'halo': halo, 'haloG': haloG, 'lattice': lattice, 'latticeG': latticeG, 'helixG': helixG,
-          'crown': crown, 'crownG': crownG, 'saucer': saucer, 'saucerG': saucerG, 'ringTilt': ringTilt}
+          'crown': crown, 'crownG': crownG, 'saucer': saucer, 'saucerG': saucerG, 'ringTilt': ringTilt,
+          'exoCage': exoCage, 'exoCageG': exoCageG, 'spireDeco': spireDeco, 'spireDecoG': spireDecoG,
+          'skyFin': skyFin, 'skyFinG': skyFinG, 'diagrid': diagrid, 'skyGardenRing': skyGardenRing}
 
 
 # ---------------- 書き出し ----------------

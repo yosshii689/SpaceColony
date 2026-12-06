@@ -241,16 +241,16 @@
     B(-H + 0.8, -5.0, 2.4, 2.5, pz - 0.05, pz + 0.05, FRAME); B(-H + 0.8, -5.0, 0, 0.06, pz - 0.05, pz + 0.05, FRAME);
     const jx = -7.6, jz = 8.2;
     C('cyl', jx, 0, jz, 4.6, 0.25, [0.30, 0.30, 0.31], 7); S(jx - 2.3, jx + 2.3, 0, 0.25, jz - 2.3, jz + 2.3);
-    // 湯船: 円く並べた縁（中は水）。底は水色のタイル
+    // 湯船: 円く並べた縁（中は空洞で歩いて入れる。底は水色のタイル・泡立つお湯）
     C('cyl', jx, 0.25, jz, 3.3, 0.05, [0.55, 0.78, 0.86], 2);
     const NR = 20, RR = 1.68;
     for (let k = 0; k < NR; k++) {
       const a = (k + 0.5) / NR * Math.PI * 2, c = Math.cos(a), sn = Math.sin(a), L = 2 * Math.PI * RR / NR + 0.06, T = 0.24;
-      bag.addM('box', [-sn * L, 0, c * L, 0, 0, 0.45, 0, 0, -c * T, 0, -sn * T, 0, jx + c * RR, 0.25, jz + sn * RR, 1], [0.93, 0.93, 0.92], 7, (seed++) % 97, 0, 0);
+      bag.addM('box', [-sn * L, 0, c * L, 0, 0, 0.56, 0, 0, -c * T, 0, -sn * T, 0, jx + c * RR, 0.25, jz + sn * RR, 1], [0.93, 0.93, 0.92], 7, (seed++) % 97, 0, 0);
     }
-    S(jx - 1.8, jx + 1.8, 0.25, 0.70, jz - 1.8, jz + 1.8);
-    glass.addM('cyl', [3.2, 0, 0, 0, 0, 0.01, 0, 0, 0, 0, 3.2, 0, jx, 0.58, jz, 1], [0.6, 0.7, 0.75], 1, 0, 0, 0);
-    for (let k = 0; k < 6; k++) { const a = k / 6 * Math.PI * 2; C('cyl', jx + Math.cos(a) * 1.55, 0.4, jz + Math.sin(a) * 1.55, 0.1, 0.06, [0.7, 0.9, 1.0], 4, 0.8); }
+    glass.addM('cyl', [3.2, 0, 0, 0, 0, 0.015, 0, 0, 0, 0, 3.2, 0, jx, 0.70, jz, 1], [0.6, 0.7, 0.75], 1, 0, 0, 0);
+    for (let k = 0; k < 6; k++) { const a = k / 6 * Math.PI * 2; C('cyl', jx + Math.cos(a) * 1.55, 0.45, jz + Math.sin(a) * 1.55, 0.1, 0.06, [0.7, 0.9, 1.0], 4, 0.8); }
+    if (COL.addPool) COL.addPool({ i: 0, shape: 'cyl', cu: U0 + jx, cz: Z0 + jz, r: 1.62, yBot: Y0 + 0.25, yWat: Y0 + 0.70, name: 'ホテルジャグジー' });
     spots.push({ kind: 'jacuzzi', p: [jx, 1.0, jz], r: 3.0 });
     // シャワー（芯の北西の角）: ガラスの囲い、雨のように落ちる大きな頭
     G(-5.0, -5.0 + 0.02, 0, 2.3, pz + 0.1, pz + 2.6); G(-5.0, -3.4, 0, 2.3, pz + 2.6, pz + 2.62);
@@ -498,7 +498,12 @@
     }
     if (best.kind === 'jacuzzi') {
       if (use) { spotBub = !spotBub; return { text: '', used: true }; }
-      return { text: 'E: ジャグジーの泡を' + (spotBub ? '止める' : '出す'), used: false };
+      if (alt && p.inPool) { p.soak = !p.soak; return { text: '', used: true }; }
+      return {
+        text: 'E: ジャグジーの泡を' + (spotBub ? '止める' : '出す') +
+              (p.inPool ? '　／　Q: ' + (p.soak ? '立ち上がる' : '湯船に浸かる') + '（Shift で潜る）' : '（中に入って入浴できます）'),
+        used: false,
+      };
     }
     // ベッド: 宿泊代を払っていれば眠れる（眠ると1泊ぶんを使う。続けて泊まるときは もう一度払う）
     if (!sv.hotelPaid) {

@@ -138,8 +138,8 @@
       gl_FragColor = vec4(col, 1.0);
       #include <fog_fragment>
     }`;
-  // ガラス（窓・手すり）と水面（プール）
-  const GFS = GL.FS_HEAD + GL.COMMON + `
+  // ガラス（窓・手すり）と水面（プール・ジャグジー・浴槽）
+  const GFS = GL.FS_HEAD + GL.COMMON + GL.NOISE2 + `
     uniform vec4 lampC;
     varying vec3 vWorld, vLocal, vN, vNL, vCol;
     varying vec4 vParm;
@@ -153,9 +153,19 @@
       #endif
       vec3 col; float a;
       if (vParm.x > 0.5) {
-        float w = 0.9 + 0.1 * sin(vLocal.x * 2.3 + time * 1.3) * sin(vLocal.z * 1.9 - time * 1.1);
-        col = mix(vec3(0.10, 0.55, 0.72) * w * (ambCol * 0.9 + sunCol * 0.7 + lampC.y * vec3(0.3, 0.7, 0.8) * (0.4 + 0.6 * night)), sky, fres * 0.6);
-        a = 0.62 + 0.30 * fres;
+        float w = 0.90 + 0.10 * sin(vLocal.x * 2.5 + time * 1.5) * sin(vLocal.z * 2.1 - time * 1.2);
+        vec3 base = vec3(0.10, 0.58, 0.76) * w * (ambCol * 0.92 + sunCol * 0.68 + lampC.y * vec3(0.32, 0.74, 0.86) * (0.45 + 0.65 * night) + vec3(0.10, 0.24, 0.30));
+        if (vParm.x > 1.5) {
+          float b1 = smoothstep(0.62, 0.92, vnoise(vLocal.xz * 7.5 + vec2(time * 0.9, -time * 0.7)));
+          float b2 = smoothstep(0.68, 0.94, vnoise(vLocal.xz * 15.0 + vec2(-time * 1.3, time * 1.1)));
+          float foam = clamp(b1 * 0.55 + b2 * 0.70, 0.0, 1.0);
+          base = mix(base + vec3(0.08, 0.24, 0.32), vec3(0.92, 0.98, 1.0), foam * 0.52);
+          col = mix(base, sky, fres * 0.45);
+          a = clamp(0.56 + 0.28 * fres + foam * 0.24, 0.0, 0.92);
+        } else {
+          col = mix(base, sky, fres * 0.55);
+          a = 0.54 + 0.32 * fres;
+        }
       } else {
         col = mix(vCol * 0.25 * (ambCol + sunCol * 0.3), sky, fres);
         a = 0.10 + 0.55 * fres;
@@ -180,7 +190,7 @@
     const C = function (kind, x, y, z, d, h, col, pat, room, glow) {       // 円柱・半球（dome は h が高さ）
       bag.addM(kind, [d, 0, 0, 0, 0, kind === 'dome' ? h * 2 : h, 0, 0, 0, 0, d, 0, x, y, z, 1], col, pat || 0, (seed++) % 97, room === undefined ? 0 : room + 1, glow || 0);
     };
-    const G = function (x0, x1, y0, y1, z0, z1, water) { glass.addM('box', m16(x0, x1, y0, y1, z0, z1), GTINT, water ? 1 : 0, 0, 0, 0); };
+    const G = function (x0, x1, y0, y1, z0, z1, water) { glass.addM('box', m16(x0, x1, y0, y1, z0, z1), GTINT, water === true ? 1 : (water || 0), 0, 0, 0); };
     // 当たり判定（箱）
     const S = function (x0, x1, y0, y1, z0, z1) { Kit.addSolid(0, U0 + x0, U0 + x1, Z0 + z0, Z0 + z1, Y0 + y0, Y0 + y1); };
     const BS = function (x0, x1, y0, y1, z0, z1, col, pat, room, glow) { B(x0, x1, y0, y1, z0, z1, col, pat, room, glow); S(x0, x1, y0, y1, z0, z1); };
@@ -231,8 +241,10 @@
     BS(16, 19, -4, 0, -10, 10, STONE, 1); BS(27, 31, -4, 0, -10, 10, STONE, 1);
     BS(19, 27, -4, 0, -10, -6, STONE, 1); BS(19, 27, -4, 0, 6, 10, STONE, 1);
     BS(19, 27, -4, -1.2, -6, 6, [0.55, 0.80, 0.88], 2);                      // プールの底
-    BS(19, 20.3, -1.2, -0.6, -6, -3.4, [0.55, 0.80, 0.88], 2);               // 上がるための段
-    G(19, 27, -0.26, -0.2, -6, 6, true);                                     // 水面
+    BS(19, 20.6, -1.2, -0.8, -6, -3.2, [0.55, 0.80, 0.88], 2);               // 水中の階段（3段で楽に出入り）
+    BS(19, 20.0, -0.8, -0.4, -6, -3.2, [0.55, 0.80, 0.88], 2);
+    G(19, 27, -0.24, -0.20, -6, 6, 1);                                       // 水面
+    if (COL.addPool) COL.addPool({ i: 0, shape: 'box', u0: U0 + 19, u1: U0 + 27, z0: Z0 - 6, z1: Z0 + 6, yBot: Y0 - 1.2, yWat: Y0 - 0.22, name: 'テラスプール' });
     // テラスの手すり（ガラス）
     [[31, 31.08, -10, 10], [16, 31, -10.08, -10], [16, 31, 10, 10.08]].forEach(function (q) {
       G(q[0], q[1], 0, 1.1, q[2], q[3]); S(q[0], q[1], 0, 3.5, q[2], q[3]);   // 判定はジャンプで越えられない高さ
@@ -311,8 +323,22 @@
     [[-15.85, -10.85], [0, -10.85], [15.85, -10.85], [-15.85, 10.85], [15.85, 10.85], [-15.85, 0], [15.85, 0]].forEach(function (q) {
       B(q[0] - 0.14, q[0] + 0.14, RY + 1.1, RY + 1.5, q[1] - 0.14, q[1] + 0.14, [1, 0.9, 0.7], 3, 9);
     });
-    C('cyl', -10, RY, -5, 4.2, 0.8, [0.90, 0.90, 0.88]); S(-12.1, -7.9, RY, RY + 0.8, -7.1, -2.9);
-    C('cyl', -10, RY + 0.72, -5, 3.6, 0.1, [0.25, 0.70, 0.85], 4, 9, 0.5);
+    // 屋上の丸いジャグジー（中が空洞で歩いて入れる: 階段ステップ・大理石の丸い縁・水色タイルの底・泡立つ半透明の湯・水中ジェット灯）
+    {
+      const jx = -10, jz = -5, NR = 20, RR = 1.94, T = 0.28, JH = 0.72;
+      C('cyl', jx, RY, jz, 3.88, 0.06, [0.52, 0.80, 0.88], 2);
+      BS(jx + 1.95, jx + 2.65, RY, RY + 0.34, jz - 1.0, jz + 1.0, [0.88, 0.88, 0.86], 1);
+      for (let k = 0; k < NR; k++) {
+        const a = (k + 0.5) / NR * Math.PI * 2, c = Math.cos(a), sn = Math.sin(a), L = 2 * Math.PI * RR / NR + 0.07;
+        bag.addM('box', [-sn * L, 0, c * L, 0, 0, JH, 0, 0, -c * T, 0, -sn * T, 0, jx + c * RR, RY, jz + sn * RR, 1], [0.92, 0.92, 0.90], 1, (seed++) % 97, 0, 0);
+      }
+      for (let k = 0; k < 6; k++) {
+        const a = k / 6 * Math.PI * 2;
+        C('cyl', jx + Math.cos(a) * 1.75, RY + 0.28, jz + Math.sin(a) * 1.75, 0.14, 0.08, [0.45, 0.90, 1.0], 4, 9, 0.9);
+      }
+      glass.addM('cyl', [3.62, 0, 0, 0, 0, 0.02, 0, 0, 0, 0, 3.62, 0, jx, RY + 0.62, jz, 1], GTINT, 2, 0, 0, 0);
+      if (COL.addPool) COL.addPool({ i: 0, shape: 'cyl', cu: U0 + jx, cz: Z0 + jz, r: 1.82, yBot: Y0 + RY + 0.06, yWat: Y0 + RY + 0.62, name: '屋上ジャグジー' });
+    }
     C('cyl', -4, RY + 0.72, 2, 0.08, 1.9, FRAME); C('cone', -4, RY + 2.3, 2, 3.6, 0.7, [0.90, 0.30, 0.25]);
 
     // ---- 間仕切り ----
@@ -391,7 +417,11 @@
     F('standLamp', 3.6, F2, -9.2, 0);
     // ---- 2階 浴室: 置き型の浴槽・2つの鉢の洗面台・トイレ・洗濯機2台・鉢植え ----
     //  トイレは西の壁（書斎との壁。東の壁は窓）。2倍の大きさの便器を黒い漆の袖壁で囲み、両わきにゴムの木。天井の下にホログラムのクラゲ（js/holojelly.js）
-    F('bathtub', 13.4, F2, -9.4, 0);
+    // 置き型の浴槽（中に入って入浴可能・半透明のお湯つき）
+    F('bathtub', 13.4, F2, -9.4, 0, null, false);
+    S(12.75, 14.05, F2, F2 + 0.12, -9.70, -9.10);
+    G(12.68, 14.12, F2 + 0.45, F2 + 0.47, -9.70, -9.10, 2);
+    if (COL.addPool) COL.addPool({ i: 0, shape: 'box', u0: U0 + 12.65, u1: U0 + 14.15, z0: Z0 - 9.75, z1: Z0 - 9.05, yBot: Y0 + F2 + 0.12, yWat: Y0 + F2 + 0.47, name: 'バスタブ入浴中' });
     F('vanity', 8.0, F2, -10.42, 0);
     const wc = F('toilet', 5.6, F2, -1.5, H2);
     F('plantFig', 5.66, F2, -2.8, 0.4); F('plantFig', 5.66, F2, -0.2, 2.1);
@@ -430,7 +460,7 @@
     grp.matrix.set(E[0], UP[0], 0, O[0], E[1], UP[1], 0, O[1], E[2], UP[2], 1, O[2], 0, 0, 0, 1);
     bag.build(grp, true, { box: mat, cyl: mat, dome: mat, cone: mat });
     const n0 = grp.children.length;
-    glass.build(grp, false, { box: gmat });
+    glass.build(grp, false, { box: gmat, cyl: gmat });
     for (let k = n0; k < grp.children.length; k++) grp.children[k].renderOrder = 3;
     const fmat = GL.material(VS, FS, null, { vertexColors: true });
     for (const k in lampU) fmat.uniforms[k] = lampU[k];
@@ -584,6 +614,11 @@
       if (use) { sleep(7); return { text: '', used: true }; }
       if (alt) { sleep(18); return { text: '', used: true }; }
       return { text: 'ベッド　E: 朝 7:00 まで眠る　／　Q: 夜のはじまり（18:00）まで眠る', used: false };
+    }
+    // プール・屋上ジャグジー・バスタブに入っているとき: E で湯船に浸かる／立ち上がる
+    if (p.inPool) {
+      if (use) { p.soak = !p.soak; return { text: '', used: true }; }
+      return { text: p.inPool.name + '　E: ' + (p.soak ? '立ち上がる' : '湯船に浸かる') + '（Shift で深く潜る）', used: false };
     }
     return { text: '', used: false };
   };
