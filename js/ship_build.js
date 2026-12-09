@@ -1827,7 +1827,7 @@ ${lampGL}
       const t = fur(deck, 'tv', x, y, z, ry, { s: s }, true);
       if (!t) return;
       SK.tvList.push({ id: id, a: t.anchor('screen'), ny: ry, holo: holo });
-      spots.push({ id: 'tv', tv: id, deck: deck, p: [sx, deck === 2 ? FL2 : FL1, sz], r: r });
+      spots.push({ id: 'tv', tv: id, deck: deck, p: [sx, deck === 2 ? FL2 : FL1, sz], r: r, wall: [x, z] });
     };
     // 2階の右: ホームシアター（7m の画面・2列の革の椅子・大きなスピーカー）
     let y = FL2;
@@ -2294,7 +2294,7 @@ ${lampGL}
       const t = put('tv', x, yy, z, ry, { s: s }, true);
       if (!t) return;
       SK.tvList.push({ id: id, a: t.anchor('screen'), ny: ry, holo: holo });
-      spots.push({ id: 'tv', tv: id, deck: 2, p: [sx, FL2, sz], r: r });
+      spots.push({ id: 'tv', tv: id, deck: 2, p: [sx, FL2, sz], r: r, wall: [x, z], room: R });
     };
     // シャワーのガラスの仕切り（家具の anchor 'glass' = [中心, 幅, 高さ]）
     const showerGlass = function (t, ry) {

@@ -645,12 +645,85 @@
     birdD.mesh.instanceMatrix.needsUpdate = true;
   }
 
+  let playerBody = null, playerPhase = 0;
+  function buildPlayerAvatar(scene) {
+    if (!COL.Human) return;
+    const F = COL.Human.FLAG;
+    playerBody = COL.Human.create(scene, 1, false);
+    playerBody.look(0, {
+      skin: [0.92, 0.76, 0.64],
+      hair: [0.06, 0.055, 0.05],
+      top: [0.16, 0.22, 0.34],
+      bottom: [0.12, 0.14, 0.20],
+      shoe: [0.92, 0.92, 0.94],
+      flags: 1 + F.JACKET + F.BELT,
+      hairVol: 0.006,
+      seed: 0.42,
+      headScale: 1.0,
+      bag: [0.12, 0.14, 0.18],
+      tie: [0.22, 0.85, 0.98],
+      iris: [0.22, 0.38, 0.56],
+    });
+    hide(playerBody, 0, 1);
+    playerBody.flush();
+  }
+
+  function updatePlayerAvatar(dt, p) {
+    if (!playerBody) return;
+    const show = !!COL.thirdPerson && !COL.driving && !COL.aboard && !COL.pilot && !COL.ride;
+    if (!show) {
+      hide(playerBody, 0, 1);
+      playerBody.flush();
+      return;
+    }
+    const vUp = V.dot(p.vel, p.up);
+    const hVel = V.sub(p.vel, V.mul(p.up, vUp));
+    const spd = V.len(hVel);
+    const moving = spd > 0.25;
+    playerPhase += dt * (p.swim ? 4.8 : moving ? Math.min(13, 3.4 + spd * 0.72) : 1.4);
+    const LG = COL.Human.LEG;
+    const Z = p.fwd, Y = p.up, X = V.norm(V.cross(Y, Z));
+    let leg0 = 0, leg1 = 0, kn0 = 0.06, kn1 = 0.06, arm0 = 0.04, arm1 = 0.04, el0 = 0.12, el1 = 0.12, bob = 0, sway = 0, lean = 0, twist = 0;
+    if (p.fly) {
+      leg0 = -0.18; leg1 = 0.12; kn0 = 0.32; kn1 = 0.24;
+      arm0 = -0.35; arm1 = -0.35; el0 = 0.28; el1 = 0.28;
+      lean = Math.min(0.45, spd * 0.015);
+      bob = Math.sin(playerPhase * 1.4) * 0.05;
+    } else if (p.swim) {
+      leg0 = 0.32 * Math.sin(playerPhase); leg1 = -leg0;
+      kn0 = 0.28; kn1 = 0.28;
+      arm0 = 0.65 * Math.sin(playerPhase); arm1 = -arm0;
+      el0 = 0.45; el1 = 0.45;
+      lean = 0.52;
+    } else if (moving) {
+      const amp = Math.min(0.68, 0.26 + spd * 0.036);
+      leg0 = amp * Math.sin(playerPhase); leg1 = amp * Math.sin(playerPhase + Math.PI);
+      kn0 = 0.06 + 0.85 * Math.max(0, Math.cos(playerPhase));
+      kn1 = 0.06 + 0.85 * Math.max(0, Math.cos(playerPhase + Math.PI));
+      const reach = Math.max(LG.TH * Math.cos(leg0) + LG.SH * Math.cos(leg0 - kn0), LG.TH * Math.cos(leg1) + LG.SH * Math.cos(leg1 - kn1));
+      bob = reach - (LG.TH + LG.SH);
+      arm0 = -0.80 * leg0; arm1 = -0.80 * leg1;
+      el0 = 0.24 + 0.44 * Math.max(0, Math.sin(playerPhase + Math.PI));
+      el1 = 0.24 + 0.44 * Math.max(0, Math.sin(playerPhase));
+      sway = Math.sin(playerPhase) * 0.016;
+      lean = Math.min(0.18, spd * 0.014);
+      twist = 0.08 * Math.sin(playerPhase);
+    } else {
+      sway = Math.sin(playerPhase * 0.6) * 0.010;
+      el0 = 0.12 + 0.02 * Math.sin(playerPhase); el1 = 0.12 + 0.02 * Math.cos(playerPhase);
+    }
+    playerBody.pose(0, leg0, leg1, kn0, kn1, arm0, arm1, el0, el1, bob, sway, lean, twist);
+    put(playerBody, 0, p.pos, X, Y, Z, 0, 0, 0, 0.98, 0.98, 0.98);
+    playerBody.flush();
+  }
+
   COL.buildLife = function (scene) {
     Kit = COL.CityKit;
     rand = COL.rng(777);
     buildAgents(scene);
     buildBirds(scene);
     buildFish(scene);
+    buildPlayerAvatar(scene);
   };
   COL.debugPeople = false;
   COL.updateLife = function (dt, p) {
@@ -660,6 +733,7 @@
     updateAgents(dt, lc, c.z, night);
     updateBirds(dt, lc, c.z, lite ? 1 : night);
     updateFish(dt, lite ? null : lc, c.z);
+    updatePlayerAvatar(dt, p);
     if (COL.debugPeople && lc) {                       // 目の前に12人を横一列に並べて歩く姿勢を見る
       // COL.debugPeopleOpt = { first, count, gap, dist, turn, ph } で、並べる人・間隔・距離・向き・歩みの位相を変えられる
       const o = COL.debugPeopleOpt || {}, cnt = o.count || 12, gap = o.gap || 1.2;

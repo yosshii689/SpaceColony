@@ -118,12 +118,15 @@
   // ---- まとめ: 陰り + にじみ + 階調 ----
   const mComp = mat(`
     uniform sampler2D tScene, tAO, tBloom;
-    uniform float aoK, bloomK;
+    uniform float aoK, bloomK, duskK, uwK;
     varying vec2 vUv;
     void main() {
       vec3 c = texture2D(tScene, vUv).rgb;
       c *= mix(1.0, texture2D(tAO, vUv).r, aoK);
       c += texture2D(tBloom, vUv).rgb * bloomK;
+      // 夕焼け・朝焼けのわずかな映画的アンバー演出 & 海中のクリアなアクア階調
+      c *= mix(vec3(1.0), vec3(1.06, 1.00, 0.92), duskK * 0.45);
+      c *= mix(vec3(1.0), vec3(0.90, 1.02, 1.08), uwK * 0.55);
       // 明るい所はなだらかに白へ近づける（0.6 までは元のまま）
       c *= 1.06;
       vec3 hi = 0.6 + 0.4 * (1.0 - exp(-(max(c, 0.6) - 0.6) / 0.4));
@@ -133,30 +136,35 @@
       float l = dot(c, vec3(0.299, 0.587, 0.114));
       c = mix(vec3(l), c, 1.10);
       gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
-    }`, { tScene: { value: null }, tAO: { value: null }, tBloom: { value: null }, aoK: { value: 0.85 }, bloomK: { value: 0.55 } });
-  // ---- 仕上げ: 輪郭のギザギザをならす + 四隅を少し暗く + 色の段差を散らす ----
+    }`, { tScene: { value: null }, tAO: { value: null }, tBloom: { value: null }, aoK: { value: 0.85 }, bloomK: { value: 0.55 }, duskK: { value: 0 }, uwK: { value: 0 } });
+  // ---- 仕上げ: 輪郭のギザギザをならす + 四隅を少し暗く + 水中のゆらぎ + 色の段差を散らす ----
   const mFinal = mat(`
     uniform sampler2D tex;
     uniform vec2 px;
+    uniform float uwK, time;
     varying vec2 vUv;
     float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
     void main() {
-      vec3 cM = texture2D(tex, vUv).rgb;
-      float lNW = luma(texture2D(tex, vUv + px * vec2(-1.0, -1.0)).rgb), lNE = luma(texture2D(tex, vUv + px * vec2(1.0, -1.0)).rgb);
-      float lSW = luma(texture2D(tex, vUv + px * vec2(-1.0, 1.0)).rgb), lSE = luma(texture2D(tex, vUv + px * vec2(1.0, 1.0)).rgb);
+      vec2 uv = vUv;
+      if (uwK > 0.01) {
+        uv += vec2(sin(vUv.y * 18.0 + time * 2.4), cos(vUv.x * 15.0 + time * 1.9)) * 0.0014 * uwK;
+      }
+      vec3 cM = texture2D(tex, uv).rgb;
+      float lNW = luma(texture2D(tex, uv + px * vec2(-1.0, -1.0)).rgb), lNE = luma(texture2D(tex, uv + px * vec2(1.0, -1.0)).rgb);
+      float lSW = luma(texture2D(tex, uv + px * vec2(-1.0, 1.0)).rgb), lSE = luma(texture2D(tex, uv + px * vec2(1.0, 1.0)).rgb);
       float lM = luma(cM), lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE))), lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
       vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), (lNW + lSW) - (lNE + lSE));
       float red = max((lNW + lNE + lSW + lSE) * 0.03125, 0.0078125);
       dir = clamp(dir / (min(abs(dir.x), abs(dir.y)) + red), -8.0, 8.0) * px;
-      vec3 a = 0.5 * (texture2D(tex, vUv + dir * (1.0 / 3.0 - 0.5)).rgb + texture2D(tex, vUv + dir * (2.0 / 3.0 - 0.5)).rgb);
-      vec3 b = a * 0.5 + 0.25 * (texture2D(tex, vUv - dir * 0.5).rgb + texture2D(tex, vUv + dir * 0.5).rgb);
+      vec3 a = 0.5 * (texture2D(tex, uv + dir * (1.0 / 3.0 - 0.5)).rgb + texture2D(tex, uv + dir * (2.0 / 3.0 - 0.5)).rgb);
+      vec3 b = a * 0.5 + 0.25 * (texture2D(tex, uv - dir * 0.5).rgb + texture2D(tex, uv + dir * 0.5).rgb);
       float lB = luma(b);
       vec3 c = (lB < lMin || lB > lMax) ? a : b;
       vec2 q = vUv - 0.5;
-      c *= 1.0 - 0.28 * smoothstep(0.25, 0.85, dot(q, q) * 2.0);
+      c *= 1.0 - (0.28 + 0.14 * uwK) * smoothstep(0.25, 0.85, dot(q, q) * 2.0);
       float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
       gl_FragColor = vec4(c + (n - 0.5) / 255.0, 1.0);
-    }`, { tex: { value: null }, px: { value: new THREE.Vector2() } });
+    }`, { tex: { value: null }, px: { value: new THREE.Vector2() }, uwK: { value: 0 }, time: { value: 0 } });
 
   function target(w, h, type, depth) {
     const t = new THREE.WebGLRenderTarget(Math.max(1, w), Math.max(1, h), {
@@ -228,9 +236,18 @@
         src = up[k];
       }
       mComp.uniforms.tScene.value = rtScene.texture; mComp.uniforms.tAO.value = rtAOb.texture; mComp.uniforms.tBloom.value = src.texture;
-      mComp.uniforms.aoK.value = COL.underwater ? 0.3 : 0.85;
+      const uw = COL.underwater ? 1 : 0;
+      const h = COL.clock || 12;
+      const dusk = Math.max(0, 1 - Math.min(Math.abs(h - 6.8), Math.abs(h - 17.2)) / 1.8) * (1 - uw);
+      const nightK = COL.GL && COL.GL.U ? COL.GL.U.night.value : 0;
+      mComp.uniforms.aoK.value = uw ? 0.3 : 0.85;
+      mComp.uniforms.bloomK.value = 0.55 + 0.14 * nightK + 0.10 * dusk;
+      mComp.uniforms.duskK.value = dusk;
+      mComp.uniforms.uwK.value = uw;
       run(renderer, mComp, rtLDR);
       mFinal.uniforms.tex.value = rtLDR.texture; mFinal.uniforms.px.value.set(1 / W, 1 / H);
+      mFinal.uniforms.uwK.value = uw;
+      mFinal.uniforms.time.value = COL.GL && COL.GL.U ? COL.GL.U.time.value : 0;
       run(renderer, mFinal, null);
       scene.background = bg;
     } catch (e) {

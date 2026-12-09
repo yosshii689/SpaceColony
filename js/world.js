@@ -395,6 +395,9 @@
       col = mix(plazaCol, pave, walk * amt);
       col = mix(col, asph, road * amt);
       paved = max(walk, road) * amt;
+      // 道路・歩道のつや（雨を降らせず、夜のネオンや塔の光が艶やかな舗装に映り込む）
+      float sleekPatch = smoothstep(0.36, 0.72, vnoise(p / 14.0) * 0.65 + vnoise(p / 4.2 + 7.3) * 0.35);
+      paved = clamp(paved * (0.55 + 0.45 * sleekPatch) + road * amt * 0.25, 0.0, 1.0);
 
       // 夜の街灯プール（実配置 42m 間隔 s=3,45,87... に同期）+ 交差点の光 + 店舗前歩道の暖色こぼれ光
       vec2 sp = (fract((p.yx + 18.0) / 42.0) - 0.5) * 42.0;
@@ -416,6 +419,7 @@
       vec3 up = normalize(vec3(-vWorld.xy, 0.0));
       float sh = shadowAt(vWorld, up, 0.12);
       vec3 amb = vAmb, sun = vSun, extra = vec3(0.0);
+      vec3 N = normalize(vN), ld = sunDirAt(vWorld), V = normalize(cameraPosition - vWorld);
       if (ultra > 0.5) {
         // ---- 最高画質: 砂の風紋・粒・きらめき、波打ち際の濡れた砂、芝のむら、舗装のざらつき ----
         vec2 pp = vLoc + camMod, pl = mod(pp, 64.0);
@@ -423,13 +427,12 @@
         float nearK = clamp(1.0 - fp / 0.45, 0.0, 1.0), fineK = clamp(1.0 - fp / 0.07, 0.0, 1.0);
         float sandK = vMat.x * (1.0 - paved);
         float grassK = (1.0 - vMat.x) * (1.0 - paved) * smoothstep(0.03, 0.14, col.g - max(col.r, col.b));
-        vec3 N = normalize(vN), ld = sunDirAt(vWorld), V = normalize(cameraPosition - vWorld);
         if (nearK > 0.0) {
           vec4 n0 = tnoise(pp, 2.0), n1 = tnoise(pp + 3.7, 0.5), n2 = tnoise(pp + 1.3, 0.11), n3 = tnoise(pp, 0.03);
           float rip = sin((pl.y + n0.r * 2.4 + pl.x * 0.3) * 9.8175) * 0.5 + 0.5;
           float hS = rip * 0.034 * smoothstep(0.30, 0.55, n0.g) + n1.r * 0.035 + n2.r * 0.007;
           float hG = n1.g * 0.06 + n2.g * 0.022;
-          float hP = n2.b * 0.004 + n3.r * 0.0015;
+          float hP = n2.b * 0.003 + n3.r * 0.0012;
           vec2 g = hgrad(vLoc, (sandK * hS + grassK * hG + paved * hP) * nearK);
           vec3 east = vec3(up.y, -up.x, 0.0);
           N = normalize(N - east * g.x - vec3(0.0, 0.0, 1.0) * g.y);
@@ -459,8 +462,30 @@
           float fres = 0.03 + 0.55 * pow(1.0 - max(dot(V, N), 0.0), 4.0);
           extra = extra * (1.0 - wet) + wet * (envSky(vWorld, rf) * fres + sunCol * sh * pow(max(dot(rf, ld), 0.0), 120.0) * 1.6);
         }
-        // 舗装の照り返し
-        extra += paved * sunCol * sh * pow(max(dot(rf, ld), 0.0), 26.0) * 0.10;
+        // 舗装の照り返し＋磨かれた路面への空と夕陽の映り込み
+        float pfres = 0.04 + 0.50 * pow(1.0 - max(dot(V, N), 0.0), 3.6);
+        extra += paved * (envSky(vWorld, rf) * pfres * 0.34 + sunCol * sh * pow(max(dot(rf, ld), 0.0), 36.0) * 0.22);
+      }
+      // 夜の街路の鏡面ネオン反射（タイムズスクエア風LEDビジョン・光るリング塔・街灯が路面にギラッと伸びる）
+      if (paved > 0.01 && night > 0.04) {
+        vec3 east = vec3(up.y, -up.x, 0.0);
+        vec3 rf = reflect(-V, N);
+        float pfres = 0.08 + 0.82 * pow(1.0 - max(dot(V, N), 0.0), 3.2);
+        // 視線方向に引き伸ばしたネオン帯の映り込み（継ぎ目のないなめらかな色グラデーション）
+        vec2 rDir = vec2(dot(rf, east), rf.z);
+        vec2 rp = vSurf * 0.045 + rDir * 2.4;
+        float glossPatch = smoothstep(0.24, 0.76, vnoise(vSurf / 11.0 + 3.1) * 0.6 + vnoise(vSurf / 3.4) * 0.4);
+        float streakA = smoothstep(0.50, 0.84, vnoise(vec2(rp.x * 2.1, rp.y * 0.36) + vec2(0.0, time * 0.04)));
+        float streakB = smoothstep(0.54, 0.86, vnoise(vec2(rp.x * 0.40, rp.y * 2.3) + vec2(time * 0.03, 17.3)));
+        float hue = vnoise(vSurf / 42.0 + 5.1);
+        float hue2 = vnoise(vSurf / 34.0 + 19.7);
+        vec3 neonA = mix(vec3(0.16, 0.86, 1.00), vec3(1.00, 0.28, 0.68), smoothstep(0.30, 0.70, hue));
+        vec3 neonB = mix(vec3(1.00, 0.74, 0.26), vec3(0.45, 0.62, 1.00), smoothstep(0.30, 0.70, hue2));
+        vec3 neonRefl = neonA * streakA * 0.85 + neonB * streakB * 0.72 + vec3(1.0, 0.84, 0.50) * lamp * 0.85;
+        // 路面がわずかに締まってネオン映り込みが際立つ
+        float reflAmt = paved * night * pfres * (0.42 + 0.58 * glossPatch) * (0.55 + 0.45 * ultra) * k;
+        col *= 1.0 - 0.26 * paved * night * glossPatch;
+        extra += neonRefl * reflAmt * 0.88;
       }
       vec3 light = amb + sun * sh + vec3(1.0, 0.84, 0.58) * lamp * night * 0.85;
       if (vSea > 0.05) {

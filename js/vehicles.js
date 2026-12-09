@@ -7,7 +7,193 @@
 
   // ================= 車 =================
   let car = null, carGrp = null, lookYaw = 0, carMsg = '', carMsgT = 0;
+  let steerGrp = null, steerAngle = 0, braking = false;
+  let hudCanvas = null, hudCtx = null, hudTex = null, hudTick = 0;
+  let wsHudMesh = null, brakeBar = null, driverFig = null, ledStrips = [];
   COL.driving = false;
+
+  // 豪華ホログラム計器盤のリアルタイム描画（速度・ギア・方位・時刻）
+  function drawCarHud(speedMs, isBraking, headingDeg) {
+    if (!hudCtx || !hudTex) return;
+    const c = hudCtx, W = hudCanvas.width, H = hudCanvas.height;
+    const kmh = Math.round(Math.abs(speedMs) * 3.6);
+    const ratio = Math.min(1, kmh / 180);
+    c.clearRect(0, 0, W, H);
+    // 半透明ダークガラス背景＋シアンの細枠
+    const bg = c.createLinearGradient(0, 0, 0, H);
+    bg.addColorStop(0, 'rgba(6, 18, 34, 0.90)');
+    bg.addColorStop(1, 'rgba(4, 10, 22, 0.94)');
+    c.fillStyle = bg;
+    c.fillRect(0, 0, W, H);
+    c.strokeStyle = 'rgba(72, 230, 255, 0.55)';
+    c.lineWidth = 3;
+    c.strokeRect(4, 4, W - 8, H - 8);
+
+    // 左: 光るアーク速度計ゲージ
+    const cx = 130, cy = 96, rad = 64;
+    c.beginPath(); c.arc(cx, cy, rad, Math.PI * 0.85, Math.PI * 2.15);
+    c.strokeStyle = 'rgba(110, 175, 220, 0.22)'; c.lineWidth = 10; c.stroke();
+    c.beginPath(); c.arc(cx, cy, rad, Math.PI * 0.85, Math.PI * (0.85 + 1.30 * ratio));
+    const gCol = ratio > 0.78 ? '#ff5e6c' : ratio > 0.45 ? '#ffd452' : '#3eeeff';
+    c.strokeStyle = gCol; c.lineWidth = 10; c.lineCap = 'round'; c.stroke();
+
+    // 中央: 大きなデジタル速度表示
+    c.fillStyle = '#ffffff';
+    c.font = 'bold 62px "Yu Gothic UI", "Meiryo", sans-serif';
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText(String(kmh), 268, 74);
+    c.fillStyle = '#7fe8ff';
+    c.font = 'bold 17px sans-serif';
+    c.fillText('km/h', 268, 118);
+
+    // 右: ギア (P/D/R)・ブレーキ表示・方位・時刻
+    const gear = isBraking ? 'BRK' : speedMs < -0.2 ? 'R' : speedMs > 0.2 ? 'D' : 'P';
+    c.fillStyle = isBraking ? '#ff4a58' : gear === 'R' ? '#ffb642' : '#4effb4';
+    c.font = 'bold 34px sans-serif';
+    c.fillText(gear, 420, 56);
+    const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+    const comp = dirs[Math.round((((headingDeg % 360) + 360) % 360) / 45) % 8];
+    const hh = ('0' + Math.floor(COL.clock || 0)).slice(-2);
+    const mm = ('0' + Math.floor(((COL.clock || 0) % 1) * 60)).slice(-2);
+    c.fillStyle = '#cdeaff';
+    c.font = 'bold 20px sans-serif';
+    c.fillText(comp + '  ' + hh + ':' + mm, 420, 108);
+
+    hudTex.needsUpdate = true;
+  }
+
+  function buildCockpit(parent) {
+    const ck = new THREE.Group();
+    const leatherMat = new THREE.MeshBasicMaterial({ color: 0x171a22 });
+    const suedeMat = new THREE.MeshBasicMaterial({ color: 0x101319 });
+    const trimMat = new THREE.MeshBasicMaterial({ color: 0xc8a464 });      // シャンパンゴールドのトリム
+    const silverMat = new THREE.MeshBasicMaterial({ color: 0x9aa6b8 });
+    const seatMat = new THREE.MeshBasicMaterial({ color: 0x222632 });
+    const cyanLed = new THREE.MeshBasicMaterial({ color: 0x3ef0ff });
+    const goldLed = new THREE.MeshBasicMaterial({ color: 0xffcc66 });
+    ledStrips = [cyanLed, goldLed];
+
+    // 造形ダッシュボード＆センターコンソール（前の光の帯が車内から見えないよう奥まで伸ばしつつ、計器を遮らないスリム造形）
+    const dash = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.13, 0.92), leatherMat);
+    dash.position.set(0, 0.69, 1.33);
+    ck.add(dash);
+    const dashTrim = new THREE.Mesh(new THREE.BoxGeometry(1.64, 0.014, 0.024), trimMat);
+    dashTrim.position.set(0, 0.735, 0.88);
+    ck.add(dashTrim);
+    // 夜間アンビエントLEDストリップ（ダッシュボード＆センターコンソール両脇）
+    const ledDash = new THREE.Mesh(new THREE.BoxGeometry(1.60, 0.009, 0.015), cyanLed);
+    ledDash.position.set(0, 0.715, 0.872);
+    ck.add(ledDash);
+    const consoleBox = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.34, 1.24), leatherMat);
+    consoleBox.position.set(0, 0.44, 0.38);
+    ck.add(consoleBox);
+    for (let sd = -1; sd <= 1; sd += 2) {
+      const cLed = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.012, 1.18), goldLed);
+      cLed.position.set(sd * 0.142, 0.612, 0.38);
+      ck.add(cLed);
+    }
+    // センター・タッチモニター（光るインフォテイメント画面）
+    const infoScr = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.13), new THREE.MeshBasicMaterial({ color: 0x1c7ea8, side: THREE.DoubleSide }));
+    infoScr.position.set(0, 0.70, 0.91);
+    infoScr.rotation.set(-0.35, Math.PI, 0);
+    ck.add(infoScr);
+
+    // ライブ・ホログラム計器クラスター（CanvasTexture）＋フロントガラス投影HUD
+    hudCanvas = document.createElement('canvas');
+    hudCanvas.width = 512; hudCanvas.height = 152;
+    hudCtx = hudCanvas.getContext('2d');
+    hudTex = new THREE.CanvasTexture(hudCanvas);
+    hudTex.minFilter = THREE.LinearFilter;
+    drawCarHud(0, false, 0);
+    const clusterMat = new THREE.MeshBasicMaterial({ map: hudTex, transparent: true, side: THREE.DoubleSide });
+    const cluster = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.125), clusterMat);
+    cluster.position.set(0.36, 0.825, 0.96);
+    cluster.rotation.set(-0.18, Math.PI, 0);
+    ck.add(cluster);
+
+    const wsMat = new THREE.MeshBasicMaterial({
+      map: hudTex, transparent: true, opacity: 0.48, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+    });
+    wsHudMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 0.084), wsMat);
+    wsHudMesh.position.set(0.36, 0.965, 1.12);
+    wsHudMesh.rotation.set(-0.20, Math.PI, 0);
+    ck.add(wsHudMesh);
+
+    // 回転する未来ヨーク型ステアリングホイール（A/D 操作に連動して回転！計器を隠さない低い位置）
+    const colHub = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.036, 0.22, 12), suedeMat);
+    colHub.rotation.x = Math.PI / 2 - 0.24;
+    colHub.position.set(0.36, 0.70, 0.86);
+    ck.add(colHub);
+
+    steerGrp = new THREE.Group();
+    steerGrp.position.set(0.36, 0.725, 0.74);
+    steerGrp.rotation.x = -0.24;
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.062, 0.04, 16), leatherMat);
+    hub.rotation.x = Math.PI / 2;
+    steerGrp.add(hub);
+    const crest = new THREE.Mesh(new THREE.RingGeometry(0.020, 0.030, 16), cyanLed);
+    crest.position.z = -0.022;
+    crest.rotation.y = Math.PI;
+    steerGrp.add(crest);
+    // 左右グリップと下辺バー（Dカット・未来ヨーク形状）
+    const botBar = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.024, 0.024), silverMat);
+    botBar.position.set(0, -0.095, 0);
+    steerGrp.add(botBar);
+    const midBar = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.026, 0.024), suedeMat);
+    steerGrp.add(midBar);
+    for (let sd = -1; sd <= 1; sd += 2) {
+      const grip = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.18, 0.032), leatherMat);
+      grip.position.set(sd * 0.155, -0.005, 0);
+      steerGrp.add(grip);
+      const gLed = new THREE.Mesh(new THREE.BoxGeometry(0.010, 0.055, 0.035), cyanLed);
+      gLed.position.set(sd * 0.155, 0.045, 0);
+      steerGrp.add(gLed);
+    }
+    ck.add(steerGrp);
+
+    // スポーツシート（運転席・助手席。1人称カメラ z=0.30 の後ろに配置して視界を邪魔しない）
+    for (let sd = -1; sd <= 1; sd += 2) {
+      const sx = sd * 0.36;
+      const base = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.12, 0.48), seatMat);
+      base.position.set(sx, 0.34, 0.22);
+      ck.add(base);
+      const back = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.56, 0.10), seatMat);
+      back.position.set(sx, 0.64, -0.04);
+      back.rotation.x = -0.18;
+      ck.add(back);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.18, 0.09), leatherMat);
+      head.position.set(sx, 0.98, -0.11);
+      ck.add(head);
+    }
+
+    // 三人称視点のときだけ運転席に表示するドライバーシルエット
+    driverFig = new THREE.Group();
+    const dSuit = new THREE.MeshBasicMaterial({ color: 0x1c2434 });
+    const dSkin = new THREE.MeshBasicMaterial({ color: 0xe6be9e });
+    const dHair = new THREE.MeshBasicMaterial({ color: 0x1a1512 });
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.44, 0.18), dSuit);
+    torso.position.set(0.36, 0.66, 0.12);
+    driverFig.add(torso);
+    const dHead = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 10), dSkin);
+    dHead.position.set(0.36, 1.00, 0.14);
+    driverFig.add(dHead);
+    const dCap = new THREE.Mesh(new THREE.SphereGeometry(0.114, 12, 8, 0, TAU, 0, Math.PI * 0.56), dHair);
+    dCap.position.set(0.36, 1.01, 0.13);
+    driverFig.add(dCap);
+    driverFig.visible = false;
+    ck.add(driverFig);
+
+    // リア・ブレーキ発光バー（ブレーキ時に赤く強く光る）
+    brakeBar = new THREE.Mesh(
+      new THREE.BoxGeometry(1.42, 0.065, 0.06),
+      new THREE.MeshBasicMaterial({ color: 0xff2233 })
+    );
+    brakeBar.position.set(0, 0.72, -2.29);
+    brakeBar.visible = false;
+    ck.add(brakeBar);
+
+    parent.add(ck);
+  }
 
   function buildCar(scene) {
     const b = new Kit.Bag(), P = Kit.localPart, body = [0.80, 0.12, 0.10];
@@ -15,13 +201,9 @@
     //  確認用: ?car=carB などで形を選べる
     const kind = (/[?&]car=(car[ABC])/.exec(location.search) || [])[1] || 'carA';
     P(b, kind, 0, 0, 0, 1, 1, 1, body, 8, 1);
-    if (kind === 'carA') {
-      P(b, 'box', 0, 0.70, 1.12, 1.6, 0.10, 0.86, DARK, 3);                    // ダッシュボード（前の光の帯が車内から見えないよう、前まで伸ばす）
-      P(b, 'box', 0.36, 0.80, 0.98, 0.34, 0.09, 0.012, [0.25, 0.85, 1.0], 5, 0.35);   // 計器の光る板
-      P(b, 'box', 0.36, 0.80, 0.80, 0.30, 0.012, 0.03, [0.30, 0.31, 0.33], 3);        // 操縦かんの横棒
-    }
     carGrp = new THREE.Group();
     b.build(carGrp, true).forEach(function (l) { l.lo.visible = false; });
+    buildCockpit(carGrp);
     carGrp.matrixAutoUpdate = false;
     carGrp.visible = false;
     scene.add(carGrp);
@@ -49,9 +231,25 @@
     carGrp.visible = true;
     placeCarMesh();
   }
-  // 運転中の1ステップ。視点は運転席。マウスで見回せる
+  // 運転中の1ステップ。視点は運転席（一人称）または追従カメラ（三人称）。マウスで見回せる
   COL.driveStep = function (p, inp, dt) {
+    braking = inp.ud > 0 || (inp.f < 0 && car.speed > 1);
     COL.stepCar(car, { throttle: inp.f, steer: inp.s, brake: inp.ud > 0 }, dt);
+    // ハンドル角度をなめらかに追従（右ステアで時計回り）
+    const targetSteer = (inp.s || 0) * 0.95;
+    steerAngle += (targetSteer - steerAngle) * Math.min(1, dt * 11);
+    if (steerGrp) steerGrp.rotation.z = steerAngle;
+    if (brakeBar) brakeBar.visible = braking;
+    if (driverFig) driverFig.visible = !!COL.thirdPerson;
+    if (wsHudMesh) wsHudMesh.visible = !COL.thirdPerson;
+
+    // 夜はアンビエントLEDを鮮やかに光らせる
+    const nt = COL.GL && COL.GL.U ? COL.GL.U.night.value : 0;
+    if (ledStrips.length >= 2) {
+      ledStrips[0].color.setRGB(0.20 + 0.25 * nt, 0.85 + 0.15 * nt, 1.0);
+      ledStrips[1].color.setRGB(0.95, 0.72 + 0.18 * nt, 0.30 + 0.20 * nt);
+    }
+
     lookYaw = Math.max(-2.6, Math.min(2.6, lookYaw + inp.yaw));
     if (Math.abs(car.speed) > 3 && !inp.yaw) lookYaw *= Math.max(0, 1 - dt * 1.2);     // 走っているあいだは少しずつ正面へ戻す
     const right = V.cross(car.fwd, car.up);
@@ -62,12 +260,43 @@
     p.vel = V.mul(car.fwd, car.speed);
     p.fly = false; p.swim = false; p.grounded = true;
     placeCarMesh();
+
+    // ホログラム計器を 20Hz で更新
+    hudTick -= dt;
+    if (hudTick <= 0) {
+      hudTick = 0.05;
+      const c0 = COL.toCyl(car.pos), f0 = COL.frameAt(c0.theta);
+      const deg = Math.atan2(V.dot(car.fwd, f0.east), car.fwd[2]) * 180 / Math.PI;
+      drawCarHud(car.speed, braking, deg);
+    }
+  };
+  // 三人称視点の車追従カメラ（O / F5 で切替。app.js から呼ばれる）
+  COL.driveCamera = function (camera, p) {
+    if (!COL.driving || !car || !COL.thirdPerson) return false;
+    const right = V.cross(car.fwd, car.up);
+    const orbitFwd = V.norm(V.add(V.mul(car.fwd, Math.cos(lookYaw)), V.mul(right, Math.sin(lookYaw))));
+    const pitchLift = Math.max(-0.25, Math.min(0.65, -p.pitch * 0.65));
+    const back = 6.2 + Math.min(1.4, Math.abs(car.speed) / 36);
+    const upH = 2.15 + pitchLift * 3.0;
+    let cp = V.add(V.add(car.pos, V.mul(orbitFwd, -back)), V.mul(car.up, upH));
+    // 地面や建物にめり込まないよう安全に補正
+    const cc = COL.toCyl(cp), gh = COL.groundH(cc.theta, cc.z) + 0.55;
+    if (cc.h < gh) cp = COL.toWorld(cc.theta, cc.z, gh);
+    if (COL.pushOut) COL.pushOut(cp);
+    const tgt = V.add(V.add(car.pos, V.mul(car.up, 1.25)), V.mul(orbitFwd, 4.5));
+    camera.position.set(cp[0], cp[1], cp[2]);
+    camera.up.set(car.up[0], car.up[1], car.up[2]);
+    camera.lookAt(tgt[0], tgt[1], tgt[2]);
+    if (Math.abs(camera.near - 0.25) > 0.02) { camera.near = 0.25; camera.updateProjectionMatrix(); }
+    return true;
   };
   function leaveCar(p) {
     const right = V.cross(car.fwd, car.up), out = V.sub(car.pos, V.mul(right, 2.3)), c = COL.toCyl(out);
     p.pos = COL.toWorld(c.theta, c.z, Math.max(COL.groundH(c.theta, c.z), COL.R - Math.hypot(car.pos[0], car.pos[1])) + 0.05);
     p.vel = [0, 0, 0]; p.fwd = car.fwd.slice(); p.pitch = 0;
-    car.speed = 0;
+    car.speed = 0; braking = false;
+    if (brakeBar) brakeBar.visible = false;
+    if (driverFig) driverFig.visible = false;
     COL.driving = false;
     COL.stepPlayer(p, {}, 0);
   }

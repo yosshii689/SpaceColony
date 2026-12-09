@@ -435,14 +435,23 @@
       COL.toast(ZONE_NAME[d], 2.5);
     }, 150);
   }
+  // 点 (px, pz) から線分 (ax, az)-(bx, bz) までの距離（壁のテレビ本体〜視聴位置のどこにいても操作できるように）
+  function segDist(px, pz, ax, az, bx, bz) {
+    const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
+    const t = l2 > 1e-6 ? clamp(((px - ax) * dx + (pz - az) * dz) / l2, 0, 1) : 0;
+    return Math.hypot(px - (ax + dx * t), pz - (az + dz * t));
+  }
   // 近くの使える場所
   function nearSpot() {
     const W = S.w, zone = zoneOf(W.p);
     let best = null, bd = 1e9;
     SK.spots.forEach(function (s) {
       if (s.deck !== zone) return;
-      const dd = Math.hypot(W.p[0] - s.p[0], W.p[2] - s.p[2]);
-      if (dd < s.r && dd < bd && Math.abs(W.p[1] - s.p[1]) < 3) { best = s; bd = dd; }
+      if (Math.abs(W.p[1] - s.p[1]) >= 3) return;
+      if (s.room && (W.p[0] < s.room.x0 || W.p[0] > s.room.x1 || W.p[2] < s.room.z0 || W.p[2] > s.room.z1)) return;
+      const dd = s.wall ? segDist(W.p[0], W.p[2], s.wall[0], s.wall[1], s.p[0], s.p[2]) : Math.hypot(W.p[0] - s.p[0], W.p[2] - s.p[2]);
+      const rad = s.wall ? Math.max(s.r, 2.8) : s.r;
+      if (dd < rad && dd < bd) { best = s; bd = dd; }
     });
     return best;
   }
@@ -1214,8 +1223,15 @@
     if (S.mode === 'foot' && Fo && Fo.pl.T.atmo) wind = 0.1 + 0.08 * Math.min(1, V.len(Fo.v) / 10) + (Fo.jet ? 0.05 : 0);
     else if (S.mode === 'craft' && C && C.frame && C.atmo && C.frame.T.atmo) wind = 0.06 + 0.14 * Math.min(1, C.speed / 450) + C.heat * 0.35;
     const pulse = S.mode === 'craft' && C && C.pulse >= 1 ? 0.7 : 0;
+    const walking = S.mode === 'walk' && !S.w.fly && !S.w.swim;
+    const walkSpd = walking ? Math.hypot(S.w.v[0], S.w.v[2]) : (S.mode === 'foot' && Fo && !Fo.swim && !Fo.jet ? V.len(Fo.v) : 0);
+    const shipSurf = S.mode === 'foot' ? 'sand'
+      : S.w.inPool ? 'water'
+      : zone === 0 ? (S.w.p[1] < 0.25 ? 'water' : (S.w.p[2] > 26 || Math.abs(S.w.p[0]) < 12 ? 'sand' : 'wood'))
+      : 'wood';
     return { waves: nearSea, uw: COL.shipUnderwater() && S.mode !== 'foot' && S.mode !== 'craft' ? 1 : 0, dock: S.docked && S.region === 0 ? 0.3 : 0,
-             engine: (S.mode === 'craft' && C && C.state !== 'landed') || S.mode === 'helm' || !!S.auto, speed: v, warp: Math.max(S.warpK, pulse), wind: wind };
+             engine: (S.mode === 'craft' && C && C.state !== 'landed') || S.mode === 'helm' || !!S.auto, speed: v, warp: Math.max(S.warpK, pulse), wind: wind,
+             lounge: S.mode === 'walk' || S.mode === 'shogi', walkSpeed: walkSpd, surface: shipSurf };
   };
 
   // ================= カメラと、描く前の準備 =================
@@ -1259,7 +1275,7 @@
       camera.lookAt(e[0] + d[0], e[1] + d[1], e[2] + d[2]);
     }
     if (S.mode !== 'foot' && PLN.lampK > 0) PLN.setLamp(null, null, 1 / 60);
-    if (Math.abs(camera.near - near) > 1e-3 || camera.far < 60000) { camera.near = near; camera.far = Math.max(camera.far, 60000); camera.updateProjectionMatrix(); }
+    if (Math.abs(camera.near - near) > 1e-3 || camera.far < 120000) { camera.near = near; camera.far = Math.max(camera.far, 120000); camera.updateProjectionMatrix(); }
     camera.updateMatrixWorld();
     camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
     // 目印

@@ -575,6 +575,12 @@
     }, 700);
   }
 
+  COL.inMansion = function (pos) {
+    if (!built || !COL.save.owned || !pos) return false;
+    const e = toLocal(pos);
+    return Math.abs(e[0]) <= 18 && Math.abs(e[2]) <= 13 && e[1] >= -0.5 && e[1] <= 14.5;
+  };
+
   // 毎フレーム。use: E キー, alt: Q キー。戻り値 { text: 案内の文, used: E を使ったか }
   COL.updateMansion = function (dt, p, use, alt) {
     if (COL.isFading()) return { text: '', used: false };
@@ -599,10 +605,15 @@
       if (use) { COL.save.lamps[best.room] = on ? 0 : 1; syncLamps(); COL.storeSave(); return { text: '', used: true }; }
       return { text: 'E: ' + ROOMS[best.room] + 'の明かりを' + (on ? '消す' : 'つける'), used: false };
     }
-    // テレビ（居間のソファのあたり・主寝室のベッドの足もと）
+    // テレビ（居間のテレビ前〜ソファ・主寝室のテレビ前〜ベッドの足もと）
     for (let k = 0; k < tvs.length; k++) {
       const t = tvs[k];
-      if (e[1] < t.y || e[1] > t.y + FH || Math.hypot(e[0] - t.p[0], e[2] - t.p[1]) > t.r) continue;
+      if (e[1] < t.y || e[1] > t.y + FH) continue;
+      const ax = t.a[0], az = t.a[2], bx = t.p[0], bz = t.p[1];
+      const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
+      const u = l2 > 1e-6 ? Math.max(0, Math.min(1, ((e[0] - ax) * dx + (e[2] - az) * dz) / l2)) : 0;
+      const d = Math.hypot(e[0] - (ax + dx * u), e[2] - (az + dz * u));
+      if (d > Math.max(t.r, 3.0)) continue;
       const on = COL.tvOn(t.id);
       if (use) { COL.setTV(t.id, !on); return { text: '', used: true }; }
       return { text: 'E: テレビを' + (on ? '消す' : 'つける') + '　Y: ネットを見る', used: false, fade: on };     // fade: 見ている間の案内は、じっとしていると消す（app.js）

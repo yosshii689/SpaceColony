@@ -52,6 +52,7 @@ function appMain() {
   COL.buildVehicles(scene);
   COL.buildLife(scene);
   COL.buildWhales(scene);
+  if (COL.buildAtmosphere) COL.buildAtmosphere(scene);
   // お金と持ち物。セーブデータはタイトル画面で選ぶ（それまでは何も持っていない状態で作っておく）
   //  確認用: ?money=金額 &own=1 &lamps=0|1（?auto=1 のときはセーブデータを使わず、保存もしない）
   COL.loadSave();
@@ -217,6 +218,8 @@ function appMain() {
     if (q.get('simt2')) setTimeout(function () { run(num('simt2', 0)); }, 2500);
   }, 1500);
   if (q.get('whale') === '1') COL.debugWhale(player, num('wt', 0), num('wd', 40), num('wh', 3), num('ws', 0) * rad);
+  COL.thirdPerson = q.get('cam3') === '1';
+  if (q.get('fw') === '1' && COL.launchFireworkSalvo) setTimeout(function () { COL.launchFireworkSalvo(player, camera); }, 600);
 
   // ---- 入力 ----
   const keys = {};
@@ -301,6 +304,18 @@ function appMain() {
     }
     COL.initSound();
     if (e.code === 'KeyN') COL.toggleMute();
+    if (e.code === 'KeyJ' && COL.toggleLoungeBGM) {
+      const on = COL.toggleLoungeBGM();
+      COL.toast('ラウンジBGM（豪邸・ホテル・アクアリス号）: ' + (on ? 'ON ♪' : 'OFF'), 3);
+    }
+    if ((e.code === 'KeyO' || e.code === 'F5') && !COL.pilot && !COL.aboard) {
+      if (e.code === 'F5') e.preventDefault();
+      COL.thirdPerson = !COL.thirdPerson;
+      COL.toast(COL.thirdPerson ? '三人称視点に切り替えました（O / F5 で一人称に戻す）' : '一人称視点に戻しました', 3);
+    }
+    if (e.code === 'KeyB' && !COL.pilot && !COL.aboard && COL.launchFireworkSalvo) {
+      if (COL.launchFireworkSalvo(player, camera)) COL.toast('打ち上げ花火を発射しました！', 3);
+    }
     // 撮影: P で画面の文字を消す／戻す、K で今の画面を画像として保存
     if (e.code === 'KeyP') { uiHidden = !uiHidden; document.body.classList.toggle('photo', uiHidden); }
     if (e.code === 'KeyK') shotQueued = true;
@@ -470,14 +485,44 @@ function appMain() {
       '時刻　 ' + ('0' + Math.floor(COL.clock)).slice(-2) + ':' + ('0' + Math.floor(COL.clock % 1 * 60)).slice(-2) + '\n' +
       '描画　 ' + COL.qualityName() + (qAuto ? '（自動）' : '') + '（V）　解像度 ' + (resMode === 0 ? '自動 ' : '') + Math.round(resScale * 100) + '%（R）\n' +
       '負荷　 ' + (renderer.info.render.triangles / 1e6).toFixed(2) + ' 百万三角形・' + renderer.info.render.calls + ' 回\n' +
-      (COL.devMode ? '［開発者］' : '') + 'モード ' + (COL.vehicleNoteSpace() || COL.vehicleSpeedNote() || (player.fly ? '飛行' : player.swim ? '水泳' : player.inPool ? player.inPool.name : '徒歩')) + (sprint ? '（高速）' : '') + '　' + fps.toFixed(0) + ' fps';
+      (COL.devMode ? '［開発者］' : '') + 'モード ' + (COL.vehicleNoteSpace() || COL.vehicleSpeedNote() || (player.fly ? '飛行' : player.swim ? '水泳' : player.inPool ? player.inPool.name : '徒歩')) + (sprint ? '（高速）' : '') + (COL.thirdPerson && !COL.pilot ? '［三人称］' : '') + '　' + fps.toFixed(0) + ' fps';
   }
 
   const _look = new THREE.Vector3();
-  function updateCamera() {
-    if (COL.aboard) { COL.shipCamera(camera); return; }
-    if (COL.pilot) { COL.pilotCamera(camera); return; }
+  let curFov = 70;
+  function updateCamera(dt) {
+    if (COL.aboard) {
+      if (Math.abs(camera.fov - 70) > 0.1) { curFov = 70; camera.fov = 70; camera.updateProjectionMatrix(); }
+      COL.shipCamera(camera);
+      return;
+    }
+    if (COL.pilot) {
+      if (Math.abs(camera.fov - 70) > 0.1) { curFov = 70; camera.fov = 70; camera.updateProjectionMatrix(); }
+      COL.pilotCamera(camera);
+      return;
+    }
+    // 速度に応じたダイナミックFOV（運転中・ダッシュ中のスピード感を演出）
+    const spd = V.len(player.vel);
+    const wantFov = COL.driving ? 70 + Math.min(8.5, spd / 5.8) : (sprint && spd > 6 ? 73.5 : 70);
+    curFov += (wantFov - curFov) * Math.min(1, (dt || 0.016) * 5);
+    if (Math.abs(camera.fov - curFov) > 0.08) { camera.fov = curFov; camera.updateProjectionMatrix(); }
+    // 車運転中の三人称カメラ
+    if (COL.driving && COL.thirdPerson && COL.driveCamera && COL.driveCamera(camera, player)) return;
     const e = COL.eyePos(player), d = COL.lookDir(player);
+    if (COL.thirdPerson && !COL.driving && !COL.onTrain && !COL.ride) {
+      // 徒歩・水泳・飛行の三人称フォローカメラ（壁・地面めり込み防止つき）
+      let cp = V.add(V.sub(e, V.mul(d, 4.1)), V.mul(player.up, 0.55));
+      const cc = COL.toCyl(cp), gh = COL.groundH(cc.theta, cc.z) + 0.4;
+      if (cc.z > COL.TERRAIN_Z0 && cc.h < gh) cp = COL.toWorld(cc.theta, cc.z, gh);
+      if (COL.pushOut) COL.pushOut(cp);
+      camera.position.set(cp[0], cp[1], cp[2]);
+      camera.up.set(player.up[0], player.up[1], player.up[2]);
+      const tgt = V.add(e, V.mul(d, 4.0));
+      camera.lookAt(_look.set(tgt[0], tgt[1], tgt[2]));
+      const near3 = 0.25;
+      if (Math.abs(near3 - camera.near) > 0.02) { camera.near = near3; camera.updateProjectionMatrix(); }
+      return;
+    }
     camera.position.set(e[0], e[1], e[2]);
     // 高く飛ぶほど手前の描画限界を遠ざけて、遠景の奥行きの精度をかせぐ
     //  （足もとの高さは、地面か、屋上・ホテルの部屋の床など乗れる面の高い方から測る）
@@ -575,17 +620,19 @@ function appMain() {
     const clock0 = COL.clock;
     COL.updateEnv(dt, keys.KeyT ? (aboard ? COL.shipTimeScale() : 90) : 1);   // T を押している間は時刻を早送り（宇宙船の中はずっと速い）
     if (COL.clock < clock0) { COL.save.day++; COL.storeSave(); }     // 0時をまたいだら日付を進める
-    updateCamera();
+    updateCamera(dt);
     if (COL.minoCamera) COL.minoCamera(camera, dt);       // テトトリ屋さん: まわりから見るときのカメラと、画面の揺れ（js/mino.js）
     COL.updateTV(player, camera);                       // テレビの音・空中の画面の動き・重ねて映す動画の位置（js/tv.js。ワープ先の船の中でも）
     if (!away) {
       COL.updateLife(dt, player);
       COL.updateWhales(dt, player, camera, renderer);
+      if (COL.updateMirrors) COL.updateMirrors(camera);
     }
     COL.updateSound(dt, player);
     if (!away) COL.updateCity(dt, scene, camera);
     COL.shipPreRender(camera, dt);
     const rs = COL.shipRenderScene(scene);              // ワープした先では、その宙域の場面を描く
+    if (COL.updateAtmosphere) COL.updateAtmosphere(dt, player, camera, away, rs);
     // 惑星のある宙域は、遠い順に距離を区切って描く（js/planet.js）。最高画質は、画面全体の仕上げ（js/post.js）を通して描く
     if (COL.planetRender && COL.planetRender(renderer, rs, camera)) { /* 描いた */ }
     else if (COL.postOn && COL.renderPost) COL.renderPost(renderer, rs, camera);

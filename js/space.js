@@ -18,7 +18,7 @@
   const HULL_TUBE = 322, HULL_R = R + 95, HULL_Z0 = -70, HULL_Z1 = L + 65;   // 外殻の当たり判定
   const SHIP_R = 10;                               // 隕石との当たり判定の半径
 
-  let Kit = null, shipGrp = null, beam = null, spark = null, fieldGrp = null;
+  let Kit = null, shipGrp = null, beam = null, spark = null, fieldGrp = null, mirrorsGrp = null, mirrorWings = [];
   let rockGeos = [], oreMats = [], rareMat = null, deadMat = null;
   let field = [], rareRock = null, mining = false, keyF = false, mouseL = false;
   let hudEl = null, markDock = null, markRare = null;
@@ -198,6 +198,151 @@
       }
       gl_FragColor = vec4(lit, 1.0);
     }`;
+  // ================= コロニー外の巨大ソーラーミラー3枚（オニールシリンダー島3号型） =================
+  //  3枚の窓の外側に蝶番で取り付けられ、太陽（-z）からの光をギラリと反射してコロニー内へ導く
+  const mirrorVS = `
+    varying vec3 vWorld, vN;
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      vec4 wp = modelMatrix * vec4(position, 1.0);
+      vWorld = wp.xyz;
+      vN = normalize(mat3(modelMatrix) * normal);
+      gl_Position = projectionMatrix * viewMatrix * wp;
+    }`;
+  const mirrorFS = GL.COMMON + GL.SPACE + GL.NOISE2 + `
+    varying vec3 vWorld, vN;
+    varying vec2 vUv;
+    void main() {
+      vec3 N = normalize(vN);
+      bool front = gl_FrontFacing;
+      if (!front) N = -N;
+      vec3 V = normalize(cameraPosition - vWorld);
+      vec3 sunD = vec3(0.0, 0.0, -1.0);
+      vec2 grid = abs(fract(vUv * vec2(12.0, 48.0) - 0.5) - 0.5);
+      float seam = 1.0 - smoothstep(0.44, 0.49, max(grid.x, grid.y));
+      if (front) {
+        // 鏡面: 星空と地球を映し込み、太陽光をギラリと鋭く反射する（HDRブルームで眩しく光る）
+        vec3 R = reflect(-V, N);
+        vec3 refl = spaceColor(R, 1.0);
+        float ndl = max(dot(N, sunD), 0.0);
+        vec3 H = normalize(sunD + V);
+        float specSharp = pow(max(dot(N, H), 0.0), 85.0) * 6.5;
+        float specBroad = pow(max(dot(N, H), 0.0), 10.0) * 1.65;
+        float fres = 0.38 + 0.62 * pow(1.0 - max(dot(N, V), 0.0), 2.8);
+        // パネルごとのわずかな反射角のばらつき
+        vec2 cell = floor(vUv * vec2(12.0, 48.0));
+        float panelVar = 0.86 + 0.28 * hash(cell);
+        vec3 mirrorCol = mix(vec3(0.62, 0.68, 0.78), vec3(1.0, 0.94, 0.78), ndl) * (0.34 + 0.68 * ndl) * panelVar
+                       + refl * fres * 0.95
+                       + vec3(1.0, 0.92, 0.72) * (specSharp + specBroad) * panelVar;
+        // 構造フレームの格子目地と縁のチタン枠
+        float border = smoothstep(0.025, 0.045, min(min(vUv.x, 1.0 - vUv.x), min(vUv.y, 1.0 - vUv.y)));
+        vec3 frameCol = vec3(0.38, 0.42, 0.48) * (0.35 + 0.75 * ndl);
+        vec3 col = mix(frameCol, mirrorCol, seam * border);
+        gl_FragColor = vec4(col, 1.0);
+      } else {
+        // 背面: 宇宙用ダークチタン断熱装甲＋トラス構造パネル
+        float ndl = max(dot(N, sunD), 0.0);
+        float fill = max(dot(N, normalize(vec3(0.4, 0.5, 0.7))), 0.0);
+        vec3 backCol = vec3(0.24, 0.27, 0.32) * (0.25 + 0.65 * ndl + 0.25 * fill) * (0.85 + 0.15 * seam);
+        // 先端付近に赤い航空障害ライン
+        float tip = smoothstep(0.95, 0.985, vUv.y);
+        backCol += vec3(1.0, 0.25, 0.18) * tip * (0.6 + 0.4 * sin(time * 3.0));
+        gl_FragColor = vec4(backCol, 1.0);
+      }
+    }`;
+
+  function buildMirrors(scene) {
+    mirrorsGrp = new THREE.Group();
+    mirrorWings = [];
+    const RO = R + 60;
+    const MW = 5200, ML = 28000;
+    const mirrorMat = GL.material(mirrorVS, mirrorFS, null, { side: THREE.DoubleSide, fog: false });
+    const trussMat = GL.material(hullVS, hullFS, null, { fog: false });
+    const beaconMat = new THREE.MeshBasicMaterial({ color: 0xff5a36, fog: false });
+
+    // ミラーのローカル座標: x = 幅（±MW/2）, y = 0 が蝶番（ヒンジ）で +y 方向が先端（長さ ML）, +z が鏡面法線（内側・太陽向き）
+    const panelGeo = new THREE.PlaneGeometry(MW, ML, 4, 8);
+    panelGeo.translate(0, ML / 2, 0);
+    const sideBoomGeo = new THREE.BoxGeometry(110, ML, 130);
+    sideBoomGeo.translate(0, ML / 2, -70);
+    const crossRibGeo = new THREE.BoxGeometry(MW + 160, 140, 160);
+    const hingeGeo = new THREE.CylinderGeometry(140, 140, MW + 300, 16);
+    hingeGeo.rotateZ(Math.PI / 2);
+    const beaconGeo = new THREE.SphereGeometry(95, 8, 6);
+
+    for (let w = 0; w < 3; w++) {
+      const winTh = COL.THETA0 + (w * 2 + 1.5) * COL.STRIP;
+      const pivot = new THREE.Group();
+      pivot.matrixAutoUpdate = false;
+
+      const panel = new THREE.Mesh(panelGeo, mirrorMat);
+      panel.frustumCulled = false;
+      pivot.add(panel);
+
+      // 左右のメイン構造ブーム
+      for (let sd = -1; sd <= 1; sd += 2) {
+        const boom = new THREE.Mesh(sideBoomGeo, trussMat);
+        boom.position.x = sd * (MW / 2 + 40);
+        boom.frustumCulled = false;
+        pivot.add(boom);
+        // 先端の赤い大型ナビビーコン
+        const bc = new THREE.Mesh(beaconGeo, beaconMat);
+        bc.position.set(sd * (MW / 2 + 40), ML, 20);
+        bc.frustumCulled = false;
+        pivot.add(bc);
+      }
+      // 補強の横トラスリブ（6本）
+      for (let r = 1; r <= 6; r++) {
+        const rib = new THREE.Mesh(crossRibGeo, trussMat);
+        rib.position.set(0, ML * (r / 6), -85);
+        rib.frustumCulled = false;
+        pivot.add(rib);
+      }
+      // 根元の巨大ヒンジ関節
+      const hinge = new THREE.Mesh(hingeGeo, trussMat);
+      hinge.position.set(0, 0, -60);
+      hinge.frustumCulled = false;
+      pivot.add(hinge);
+
+      mirrorsGrp.add(pivot);
+      mirrorWings.push({ pivot: pivot, th: winTh, ro: RO });
+    }
+    scene.add(mirrorsGrp);
+  }
+
+  function updateMirrors(camera) {
+    if (!mirrorsGrp) return;
+    // コロニーの外・宇宙港付近にいるときだけ表示（コロニー内からは窓シェーダーが描くため不要）
+    const outside = !!COL.pilot || (COL.aboard && !COL.shipInRegion()) || (camera && camera.position.z < 500);
+    mirrorsGrp.visible = outside;
+    if (!outside) return;
+    // 昼夜サイクルに合わせてミラーの開き角を連動させる（昼は太陽光を反射する約45°、夜は閉じる方向へ少し傾く）
+    const mt = COL.GL && COL.GL.U ? COL.GL.U.mirrorTan.value : 1.0;
+    const night = COL.GL && COL.GL.U ? COL.GL.U.night.value : 0.0;
+    // 開き角 alpha: 外殻（-z 方向）から外側（+rad 方向）への角度。昼は約42〜48°、夜は少し締まる（28°）
+    const alpha = (Math.atan(clamp(mt, 0.45, 1.35)) * (1 - night) + 0.48 * night);
+    const ca = Math.cos(alpha), sa = Math.sin(alpha);
+    for (let k = 0; k < mirrorWings.length; k++) {
+      const m = mirrorWings[k], cs = Math.cos(m.th), sn = Math.sin(m.th);
+      // 接線方向（幅 X）、外向き法線 rad = (cs, sn, 0)
+      const X = [-sn, cs, 0];
+      // ミラーが伸びる方向（Y）: ヒンジ(z = L) から -z 方向へ伸びつつ外側(+rad)へ開く
+      const Y = [cs * sa, sn * sa, -ca];
+      // 鏡面の表の法線（Z = X × Y）: コロニー内側(-rad)かつ太陽(-z)側を向く！
+      const Z = V.cross(X, Y);
+      const P = [m.ro * cs, m.ro * sn, L + 20];
+      m.pivot.matrix.set(
+        X[0], Y[0], Z[0], P[0],
+        X[1], Y[1], Z[1], P[1],
+        X[2], Y[2], Z[2], P[2],
+        0, 0, 0, 1
+      );
+      m.pivot.matrixWorldNeedsUpdate = true;
+    }
+  }
+
   function buildHull(scene) {
     const mat = GL.material(hullVS, hullFS, null, { fog: false });
     const add = function (geo, z) { const m = new THREE.Mesh(geo, mat); m.position.z = z; m.frustumCulled = false; scene.add(m); };
@@ -209,6 +354,7 @@
     const body = new THREE.CylinderGeometry(RO, RO, z1 - z0, 144, 1, true); body.rotateX(Math.PI / 2);
     add(body, (z0 + z1) / 2);
     add(new THREE.CircleGeometry(RO, 96), z1);
+    buildMirrors(scene);
   }
 
   // ================= 操縦 =================
@@ -381,7 +527,7 @@
     camera.up.set(b.u[0], b.u[1], b.u[2]);
     const t = V.add(V.add(s.pos, V.mul(b.f, 60)), V.mul(b.u, 4));
     camera.lookAt(t[0], t[1], t[2]);
-    if (camera.near !== 1 || camera.far < 60000) { camera.near = 1; camera.far = Math.max(camera.far, 60000); camera.updateProjectionMatrix(); }
+    if (camera.near !== 1 || camera.far < 120000) { camera.near = 1; camera.far = Math.max(camera.far, 120000); camera.updateProjectionMatrix(); }
     camera.updateMatrixWorld();
     camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
     // 目印
@@ -422,7 +568,10 @@
 
   // 毎フレーム。戻り値 { text: 案内の文, used: E を使ったか }
   let hudT = 0;
+  COL.updateMirrors = updateMirrors;
+  COL.mirrorCount = function () { return mirrorWings.length; };
   COL.updateSpace = function (dt, p, use, camera) {
+    updateMirrors(camera);
     // 隕石は、ドックの口から見える所にいるときだけ描く
     fieldGrp.visible = camera.position.z < 300 || !!COL.pilot;
     if (fieldGrp.visible) for (let k = 0; k < field.length; k++) { const a = field[k]; a.mesh.rotation.y += a.spin * dt; a.mesh.rotation.x += a.spin * 0.6 * dt; }

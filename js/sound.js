@@ -3,7 +3,8 @@
 (function () {
   'use strict';
   const COL = window.COL;
-  let ctx = null, master = null, muted = false, timer = 0, chirpT = 2, songT = 4, nbuf = null;
+  let ctx = null, master = null, bgmGain = null, muted = false, bgmOn = true, timer = 0, chirpT = 2, songT = 4, nbuf = null;
+  let stepAcc = 0, stepSide = 0, jazzBeatT = 0, jazzStep = 0, loungeLevel = 0;
   const g = {};                       // 音ごとの音量つまみ
   let engine = null, rail = null;
 
@@ -43,6 +44,11 @@
       master = ctx.createGain();
       master.gain.value = 0.55;
       master.connect(ctx.destination);
+      bgmGain = ctx.createGain();
+      bgmGain.gain.value = 0;
+      const bgmLP = ctx.createBiquadFilter();
+      bgmLP.type = 'lowpass'; bgmLP.frequency.value = 2100;
+      bgmGain.connect(bgmLP); bgmLP.connect(master);
       const buf = noiseBuffer();
       nbuf = buf;
       noiseLoop('wind', buf, 'lowpass', 380, 0.5);
@@ -131,6 +137,194 @@
       });
     }
   };
+
+  // ---- 花火の打ち上げ音＆ドンッという反響音（距離に応じて減衰） ----
+  COL.sfxFirework = function (kind, dist) {
+    if (!ctx || muted || ctx.state !== 'running' || !nbuf) return;
+    const k = Math.max(0, 1 - (dist || 0) / 2600);
+    if (k <= 0.01) return;
+    const att = k * k;
+    const t0 = ctx.currentTime;
+    if (kind === 'launch') {
+      const o = ctx.createOscillator(), og = ctx.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(460 + Math.random() * 140, t0);
+      o.frequency.exponentialRampToValueAtTime(1650 + Math.random() * 350, t0 + 0.65);
+      og.gain.setValueAtTime(0.0001, t0);
+      og.gain.linearRampToValueAtTime(0.032 * att, t0 + 0.08);
+      og.gain.exponentialRampToValueAtTime(0.0005, t0 + 0.72);
+      o.connect(og); og.connect(master); o.start(t0); o.stop(t0 + 0.76);
+      const src = ctx.createBufferSource(), f = ctx.createBiquadFilter(), ng = ctx.createGain();
+      src.buffer = nbuf; f.type = 'bandpass'; f.frequency.value = 1800; f.Q.value = 1.6;
+      ng.gain.setValueAtTime(0.045 * att, t0); ng.gain.exponentialRampToValueAtTime(0.0005, t0 + 0.65);
+      src.connect(f); f.connect(ng); ng.connect(master); src.start(t0, Math.random()); src.stop(t0 + 0.7);
+      return;
+    }
+    // burst: 本体の重低音「ドンッ！」＋ 円筒コロニーに響く2段リバーブ反響 ＋ 火花のパチパチ音
+    const boomAt = function (delay, gainScale, cutoff) {
+      const tt = t0 + delay;
+      const o = ctx.createOscillator(), og = ctx.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(118 + Math.random() * 18, tt);
+      o.frequency.exponentialRampToValueAtTime(30, tt + 0.55);
+      og.gain.setValueAtTime(0.0001, tt);
+      og.gain.linearRampToValueAtTime(0.32 * att * gainScale, tt + 0.012);
+      og.gain.exponentialRampToValueAtTime(0.0008, tt + 0.78);
+      o.connect(og); og.connect(master); o.start(tt); o.stop(tt + 0.85);
+
+      const src = ctx.createBufferSource(), f = ctx.createBiquadFilter(), ng = ctx.createGain();
+      src.buffer = nbuf; f.type = 'lowpass';
+      f.frequency.setValueAtTime(cutoff, tt);
+      f.frequency.exponentialRampToValueAtTime(75, tt + 0.9);
+      ng.gain.setValueAtTime(0.0001, tt);
+      ng.gain.linearRampToValueAtTime(0.42 * att * gainScale, tt + 0.015);
+      ng.gain.exponentialRampToValueAtTime(0.0008, tt + 1.05);
+      src.connect(f); f.connect(ng); ng.connect(master); src.start(tt, Math.random()); src.stop(tt + 1.1);
+    };
+    boomAt(0.0, 1.0, 920);
+    boomAt(0.28, 0.44, 460);     // コロニー遠景・海面からの反響 1
+    boomAt(0.62, 0.22, 280);     // 遅れて返ってくる低い残響 2
+    // キラキラはじける火花のパチパチ音
+    for (let i = 0; i < 6; i++) {
+      const tt = t0 + 0.16 + i * 0.11 + Math.random() * 0.06;
+      const src = ctx.createBufferSource(), f = ctx.createBiquadFilter(), ng = ctx.createGain();
+      src.buffer = nbuf; f.type = 'highpass'; f.frequency.value = 3600 + Math.random() * 2000;
+      ng.gain.setValueAtTime(0.055 * att, tt); ng.gain.exponentialRampToValueAtTime(0.0005, tt + 0.05);
+      src.connect(f); f.connect(ng); ng.connect(master); src.start(tt, Math.random()); src.stop(tt + 0.06);
+    }
+  };
+
+  // ---- 材質ごとの足音（砂浜・御影石/舗装・芝生・木デッキ/床・浅瀬） ----
+  function playFootstep(surface, running) {
+    if (!ctx || muted || ctx.state !== 'running' || !nbuf) return;
+    const t0 = ctx.currentTime, v = running ? 1.25 : 0.85, pitch = 0.92 + Math.random() * 0.16;
+    const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    stepSide = 1 - stepSide;
+    if (pan) { pan.pan.value = stepSide ? 0.12 : -0.12; pan.connect(master); }
+    const dest = pan || master;
+    const burst = function (type, freq, q, dur, vol) {
+      const src = ctx.createBufferSource(), f = ctx.createBiquadFilter(), gn = ctx.createGain();
+      src.buffer = nbuf; f.type = type; f.frequency.value = freq * pitch; f.Q.value = q;
+      gn.gain.setValueAtTime(0.0001, t0);
+      gn.gain.linearRampToValueAtTime(vol * v, t0 + 0.008);
+      gn.gain.exponentialRampToValueAtTime(0.0005, t0 + dur);
+      src.connect(f); f.connect(gn); gn.connect(dest);
+      src.start(t0, Math.random() * 1.5); src.stop(t0 + dur + 0.02);
+    };
+    const tap = function (f0, f1, dur, vol) {
+      const o = ctx.createOscillator(), gn = ctx.createGain();
+      o.type = 'triangle'; o.frequency.setValueAtTime(f0 * pitch, t0); o.frequency.exponentialRampToValueAtTime(f1 * pitch, t0 + dur);
+      gn.gain.setValueAtTime(vol * v, t0); gn.gain.exponentialRampToValueAtTime(0.0005, t0 + dur);
+      o.connect(gn); gn.connect(dest); o.start(t0); o.stop(t0 + dur + 0.02);
+    };
+    if (surface === 'water') {
+      burst('bandpass', 1750, 0.7, 0.14, 0.16);
+      tap(320, 640, 0.05, 0.04);
+    } else if (surface === 'sand') {
+      burst('bandpass', 1450, 0.65, 0.11, 0.11);
+      burst('lowpass', 360, 0.8, 0.08, 0.06);
+    } else if (surface === 'wood') {
+      tap(165, 86, 0.07, 0.095);
+      burst('bandpass', 720, 1.4, 0.055, 0.045);
+    } else if (surface === 'grass') {
+      burst('bandpass', 2400, 0.7, 0.085, 0.075);
+      burst('lowpass', 280, 0.9, 0.06, 0.045);
+    } else {
+      // 御影石・アスファルト・大理石（コツッ）
+      tap(410, 170, 0.038, 0.055);
+      burst('bandpass', 2100, 1.5, 0.042, 0.065);
+    }
+  }
+
+  // ---- おしゃれなチル／ジャズ風ラウンジBGM（ローズピアノ＋ウッドベース＋ブラシ） ----
+  const JAZZ_CHORDS = [
+    { bass: 87.31,  notes: [220.00, 261.63, 329.63, 392.00] }, // Fmaj9
+    { bass: 82.41,  notes: [196.00, 246.94, 293.66, 369.99] }, // Em9
+    { bass: 73.42,  notes: [174.61, 220.00, 261.63, 329.63] }, // Dm9
+    { bass: 65.41,  notes: [196.00, 246.94, 293.66, 329.63] }, // Cmaj9
+    { bass: 110.00, notes: [196.00, 246.94, 261.63, 329.63] }, // Am9
+    { bass: 73.42,  notes: [174.61, 220.00, 261.63, 329.63] }, // Dm9
+    { bass: 98.00,  notes: [174.61, 220.00, 246.94, 329.63] }, // G13
+    { bass: 65.41,  notes: [164.81, 246.94, 293.66, 392.00] }, // Cmaj9
+  ];
+  function playRhodes(freq, dur, vol, delay) {
+    const t0 = ctx.currentTime + (delay || 0);
+    const o1 = ctx.createOscillator(), o2 = ctx.createOscillator(), gn = ctx.createGain();
+    o1.type = 'sine'; o1.frequency.value = freq;
+    o2.type = 'triangle'; o2.frequency.value = freq * 2.0;
+    const g2 = ctx.createGain(); g2.gain.setValueAtTime(0.16, t0); g2.gain.exponentialRampToValueAtTime(0.01, t0 + 0.35);
+    gn.gain.setValueAtTime(0.0001, t0);
+    gn.gain.linearRampToValueAtTime(vol, t0 + 0.028);
+    gn.gain.exponentialRampToValueAtTime(vol * 0.35, t0 + dur * 0.55);
+    gn.gain.exponentialRampToValueAtTime(0.0005, t0 + dur);
+    o1.connect(gn); o2.connect(g2); g2.connect(gn); gn.connect(bgmGain);
+    o1.start(t0); o2.start(t0); o1.stop(t0 + dur + 0.05); o2.stop(t0 + dur + 0.05);
+  }
+  function playJazzBass(freq, dur, vol) {
+    const t0 = ctx.currentTime;
+    const o = ctx.createOscillator(), f = ctx.createBiquadFilter(), gn = ctx.createGain();
+    o.type = 'triangle'; o.frequency.value = freq;
+    f.type = 'lowpass'; f.frequency.value = 340;
+    gn.gain.setValueAtTime(0.0001, t0);
+    gn.gain.linearRampToValueAtTime(vol, t0 + 0.02);
+    gn.gain.exponentialRampToValueAtTime(0.0008, t0 + dur);
+    o.connect(f); f.connect(gn); gn.connect(bgmGain);
+    o.start(t0); o.stop(t0 + dur + 0.05);
+  }
+  function playBrush(vol) {
+    if (!nbuf) return;
+    const t0 = ctx.currentTime;
+    const src = ctx.createBufferSource(), f = ctx.createBiquadFilter(), gn = ctx.createGain();
+    src.buffer = nbuf; f.type = 'highpass'; f.frequency.value = 5400;
+    gn.gain.setValueAtTime(0.0001, t0);
+    gn.gain.linearRampToValueAtTime(vol, t0 + 0.01);
+    gn.gain.exponentialRampToValueAtTime(0.0005, t0 + 0.09);
+    src.connect(f); f.connect(gn); gn.connect(bgmGain);
+    src.start(t0, Math.random()); src.stop(t0 + 0.11);
+  }
+  function stepLoungeJazz(dt, active) {
+    if (!bgmGain) return;
+    const tvPlaying = COL.anyTVOn && COL.anyTVOn();
+    const target = (active && bgmOn && !muted) ? (tvPlaying ? 0.04 : 0.24) : 0;
+    loungeLevel += (target - loungeLevel) * Math.min(1, dt * 1.4);
+    bgmGain.gain.setTargetAtTime(loungeLevel, ctx.currentTime, 0.25);
+    if (loungeLevel < 0.004) return;
+    // 76 BPM（1拍 ≒ 0.79秒）でゆったり奏でる
+    jazzBeatT -= dt;
+    if (jazzBeatT > 0) return;
+    jazzBeatT = 0.79;
+    const chord = JAZZ_CHORDS[Math.floor(jazzStep / 4) % JAZZ_CHORDS.length];
+    const beat = jazzStep % 4;
+    if (beat === 0) {
+      // ふんわり分散させたローズピアノ和音＋ベースルート
+      chord.notes.forEach(function (n, idx) { playRhodes(n, 2.9, 0.055, idx * 0.045); });
+      playJazzBass(chord.bass, 1.45, 0.13);
+      playBrush(0.014);
+    } else if (beat === 1) {
+      playBrush(0.022);
+    } else if (beat === 2) {
+      // 3拍目: 繊細なトップノートの合いの手＋ベースの5度ウォーキング
+      const hi = chord.notes[Math.floor(Math.random() * chord.notes.length)] * 2;
+      playRhodes(hi, 1.5, 0.036, 0.02);
+      playJazzBass(chord.bass * 1.498, 1.35, 0.105);
+      playBrush(0.015);
+    } else {
+      playBrush(0.024);
+      if (Math.random() < 0.55) {
+        const comp = chord.notes[(jazzStep + 1) % chord.notes.length];
+        playRhodes(comp, 0.9, 0.028, 0.18);
+      }
+    }
+    jazzStep++;
+  }
+
+  COL.toggleLoungeBGM = function () {
+    bgmOn = !bgmOn;
+    COL.loungeBgmOn = bgmOn;
+    return bgmOn;
+  };
+  COL.loungeBgmOn = true;
+
   COL.toggleMute = function () {
     muted = !muted;
     COL.muted = muted;                             // テレビの音も消す（js/tv.js）
@@ -156,9 +350,58 @@
   }
   const NATURE = { park: 1, forest: 1, meadow: 0.7, mountain: 0.5, farm: 0.6, resort: 0.5, beach: 0.3 };
 
-  // 0.2秒ごとに、いる場所と動きに合わせて音量を決める
+  // 今の足元の材質を判定（足音用）
+  function colonySurface(p, c, lc) {
+    if (p.inPool) return 'water';
+    if (COL.inMansion && COL.inMansion(p.pos)) return 'wood';
+    if (COL.inHotel && COL.inHotel(p.pos)) return 'wood';
+    if (!lc) return 'stone';
+    const w = COL.waterAt(c.theta, c.z);
+    if (w && w.depth > 0.02 && w.depth < 1.4) return 'water';
+    const top = COL.solidTop ? COL.solidTop(c.theta, c.z, c.h) : -1e9;
+    const gh = COL.groundH(c.theta, c.z);
+    if (top > gh + 0.3) return c.z > 24000 ? 'wood' : 'stone';
+    const zone = COL.zoneOf(lc.index, lc.u, c.z);
+    if (zone === 'beach') return 'sand';
+    if (zone === 'park' || zone === 'forest' || zone === 'meadow' || zone === 'mountain' || zone === 'farm') return 'grass';
+    return 'stone';
+  }
+
+  // 毎フレーム: 足音とラウンジBGMは滑らかに更新、環境音は0.2秒ごとに更新
   COL.updateSound = function (dt, p) {
     if (!ctx || ctx.state !== 'running') return;
+    const shp = COL.shipSoundInfo ? COL.shipSoundInfo() : null;
+
+    // 1. 材質ごとの足音（毎フレーム歩幅を積算）
+    if (shp) {
+      if (shp.walkSpeed > 0.4) {
+        stepAcc += shp.walkSpeed * dt;
+        const stride = shp.walkSpeed > 7 ? 2.25 : 1.75;
+        if (stepAcc >= stride) { stepAcc = 0; playFootstep(shp.surface || 'wood', shp.walkSpeed > 7); }
+      } else stepAcc *= 0.85;
+    } else if (!COL.driving && !COL.pilot && !COL.ride && !COL.onTrain && p.grounded && !p.fly && !p.swim) {
+      const vUp = COL.V.dot(p.vel, p.up);
+      const hSpd = COL.V.len(COL.V.sub(p.vel, COL.V.mul(p.up, vUp)));
+      if (hSpd > 0.4) {
+        stepAcc += hSpd * dt;
+        const stride = hSpd > 7 ? 2.3 : 1.75;
+        if (stepAcc >= stride) {
+          stepAcc = 0;
+          const cc = COL.toCyl(p.pos);
+          const lcc = cc.z > COL.TERRAIN_Z0 ? COL.landCoord(cc.theta) : null;
+          playFootstep(colonySurface(p, cc, lcc), hSpd > 7);
+        }
+      } else stepAcc *= 0.85;
+    }
+
+    // 2. ラウンジBGM（豪邸・ホテル・アクアリス号にいる間だけふんわり流れる）
+    const inLounge = !!(
+      (shp && shp.lounge) ||
+      (!shp && ((COL.inMansion && COL.inMansion(p.pos)) || (COL.inHotel && COL.inHotel(p.pos))))
+    );
+    stepLoungeJazz(dt, inLounge);
+
+    // 3. 環境音（0.2秒ごと）
     timer -= dt;
     if (timer > 0) return;
     timer = 0.2;
@@ -172,10 +415,8 @@
       nature = NATURE[zone] || 0;
       water = Math.max(0, 1 - Math.max(0, d) / 180) * (zone === 'beach' || d < 60 ? 1 : 0.6);
     }
-    // 宇宙船の中: 1階のビーチの波、水の中、ドックのうなり、操縦中・採掘艇のエンジン（js/starship.js）
-    const shp = COL.shipSoundInfo ? COL.shipSoundInfo() : null;
     if (shp) {
-      set('wind', shp.wind || 0); set('city', 0); set('rail', 0, 0.3);       // 惑星の上・大気の中では風（js/starship.js）
+      set('wind', shp.wind || 0); set('city', 0); set('rail', 0, 0.3);
       set('waves', (0.2 * shp.waves + 0.25 * shp.uw) * (0.75 + 0.25 * Math.sin(ctx.currentTime * 0.9)));
       set('rush', Math.min(0.25, shp.warp * 0.25), 0.3);
       set('dock', shp.dock);
@@ -185,7 +426,7 @@
     }
     const uw = COL.underwater ? 1 : 0, riding = COL.onTrain ? 1 : 0, driving = (COL.driving || COL.pilot) ? 1 : 0;
     set('wind', (0.05 + 0.10 * (1 - low)) * (1 - uw) * (inDock ? 0.2 : 1));
-    set('city', 0.22 * urban * low * (1 - 0.4 * night) * (1 - uw));
+    set('city', 0.22 * urban * low * (1 - 0.4 * night) * (1 - uw) * (inLounge ? 0.35 : 1));
     set('waves', (0.16 * water * low + 0.25 * uw) * (0.75 + 0.25 * Math.sin(ctx.currentTime * 0.9)));
     set('rush', Math.min(0.22, speed / 400 * 0.22) * (1 - uw) * (riding ? 0.4 : 1), 0.3);
     set('dock', inDock ? 0.5 : 0);

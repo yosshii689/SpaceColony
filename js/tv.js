@@ -178,9 +178,11 @@
   }
   const smooth = function (a, b, x) { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
   const lerp = function (a, b, t) { return a + (b - a) * t; };
+  const _camL = new THREE.Vector3();
   let holoT = 0;
   // 毎フレーム: 空中の画面を浮き出させる・しまう・漂わせる
-  function animHolo() {
+  //  テレビの近くに立っているときは、画面が頭の後ろへ突き抜けないよう手前で止まり、見やすい大きさと目線の高さへ自動で合わせる
+  function animHolo(camera) {
     const now = performance.now() / 1000, dt = holoT ? Math.min(0.1, now - holoT) : 0;
     holoT = now;
     for (const id in sets) {
@@ -188,15 +190,58 @@
       sets[id].screens.forEach(function (s) {
         const H = s.holo;
         if (!H) return;
-        H.k = Math.max(0, Math.min(1, H.k + (on ? 1.25 : -2.2) * dt));
+        const wasOff = H.k <= 0.002;
+        H.k = Math.max(0, Math.min(1, H.k + (on ? 1.55 : -2.2) * dt));
         const vis = H.k > 0.001;
         s.mesh.visible = H.beam.visible = vis;
         if (!vis) return;
-        const k = H.k, e1 = smooth(0, 0.7, k), e2 = smooth(0.3, 1, k);
-        const pop = e1 + Math.sin(Math.PI * e1) * 0.12;                     // 少し行きすぎてから戻る
-        const bob = 0.035 * Math.sin(now * 1.1 + H.ph) * e2;
-        const px = lerp(H.from[0], H.to[0], e1), py = lerp(H.from[1], H.to[1], e1) + bob, pz = lerp(H.from[2], H.to[2], e1);
-        const w = lerp(H.w0, s.sw, pop), h = lerp(H.h0, s.sh, pop) * (0.03 + 0.97 * e2);
+
+        // 近づいたときの自動位置・サイズ調整（壁から飛び出しすぎてカメラの後ろに行かないように）
+        const nx = Math.sin(H.ny), nz = Math.cos(H.ny), rx = Math.cos(H.ny), rz = -Math.sin(H.ny);
+        const dx = H.to[0] - H.from[0], dz = H.to[2] - H.from[2];
+        const popD = Math.max(0.1, dx * nx + dz * nz);
+        let wantPush = 1, wantScale = 1, wantY = H.to[1], wantLat = 0;
+        if (camera && s.mesh.parent) {
+          _camL.copy(camera.position);
+          s.mesh.parent.worldToLocal(_camL);
+          const relX = _camL.x - H.from[0], relY = _camL.y - H.from[1], relZ = _camL.z - H.from[2];
+          const camFwd = relX * nx + relZ * nz;
+          const camLatSigned = relX * rx + relZ * rz;
+          const camLat = Math.abs(camLatSigned);
+          const nearRange = Math.max(popD + 4.5, s.sw * 1.15);
+          if (camFwd > -0.2 && camFwd < nearRange && camLat < Math.max(s.sw * 0.72, 4.2) && Math.abs(relY) < Math.max(s.sh * 0.85, 4.5)) {
+            const margin = Math.min(1.05, Math.max(0.38, camFwd * 0.72));
+            const allowD = Math.max(0.10, Math.min(popD, camFwd - margin));
+            wantPush = Math.min(1, allowD / popD);
+            const viewD = Math.max(0.38, camFwd - allowD);
+            const fitH = viewD * (panel && panelScreen === s ? 0.88 : 1.05);
+            const minSc = Math.min(0.95, Math.max(0.08, 0.85 / Math.max(s.sw, 1)));
+            wantScale = Math.max(minSc, Math.min(1, fitH / Math.max(s.sh, 0.5)));
+            if (wantScale < 0.98) {
+              const closeK = Math.min(1, (1 - wantScale) * 1.35);
+              const eyeY = Math.max(H.from[1] - 2.2, Math.min(H.to[1], _camL.y + 0.04));
+              wantY = lerp(H.to[1], eyeY, closeK);
+              const maxShift = Math.max(0, (s.sw - s.sw * wantScale) * 0.45);
+              wantLat = Math.max(-maxShift, Math.min(maxShift, camLatSigned)) * closeK;
+            }
+          }
+        }
+        if (wasOff || H.push === undefined) { H.push = wantPush; H.sc = wantScale; H.cy = wantY; H.lat = wantLat; }
+        else {
+          const sm = Math.min(1, dt * 8.5);
+          H.push += (wantPush - H.push) * sm;
+          H.sc += (wantScale - H.sc) * sm;
+          H.cy += (wantY - H.cy) * sm;
+          H.lat += (wantLat - H.lat) * sm;
+        }
+
+        const k = H.k, e1 = smooth(0, 0.7, k), e2 = smooth(0.25, 1, k);
+        const pop = e1 + Math.sin(Math.PI * e1) * 0.10 * H.push;             // 近いときは行きすぎを抑える
+        const bob = 0.035 * Math.sin(now * 1.1 + H.ph) * e2 * H.sc;
+        const tx = lerp(H.from[0], H.to[0], H.push) + rx * H.lat, tz = lerp(H.from[2], H.to[2], H.push) + rz * H.lat;
+        const px = lerp(H.from[0], tx, e1), py = lerp(H.from[1], H.cy, e1) + bob, pz = lerp(H.from[2], tz, e1);
+        const tw = s.sw * H.sc, th = s.sh * H.sc;
+        const w = lerp(Math.min(H.w0, tw), tw, pop), h = lerp(Math.min(H.h0, th), th, pop) * (0.03 + 0.97 * e2);
         s.mesh.position.set(px, py, pz);
         s.mesh.scale.set(w, h, 1);
         s.mesh.updateMatrixWorld();
@@ -206,7 +251,7 @@
         const bu = H.beam.material.uniforms;
         bu.k.value = smooth(0, 0.25, k); bu.pop.value = 1 - smooth(0.6, 1, k);
         // 光の筋: テレビの四隅 → 画面の四隅（4つの側面）と、テレビの面
-        const rx = Math.cos(H.ny), rz = -Math.sin(H.ny), P = H.beam.geometry.attributes.position, A = P.array;
+        const P = H.beam.geometry.attributes.position, A = P.array;
         const cn = function (cx, cy, cz, hw, hh, i) { const sx = i === 1 || i === 2 ? 1 : -1, sy = i >= 2 ? -1 : 1; return [cx + rx * hw * sx, cy + hh * sy, cz + rz * hw * sx]; };
         const T = [0, 1, 2, 3].map(function (i) { return cn(H.from[0], H.from[1], H.from[2], H.w0 / 2, H.h0 / 2, i); });
         const S = [0, 1, 2, 3].map(function (i) { return cn(px, py, pz, w / 2, h / 2, i); });
@@ -222,6 +267,7 @@
   COL.tvVideo = function () { return video; };     // 確認用
   COL.tvMode = function () { return failed ? 'failed' : mode; };
   COL.tvOn = function (id) { return !!(sets[id] && sets[id].on); };
+  COL.anyTVOn = function () { for (const id in sets) if (sets[id] && sets[id].on) return true; return false; };
   COL.setTV = function (id, on) {
     if (!sets[id]) return;
     sets[id].on = !!on;
@@ -240,11 +286,11 @@
   const _v = new THREE.Vector3(), _c = new THREE.Vector3(), _n = new THREE.Vector3(), _w = new THREE.Vector3();
   // 毎フレーム（カメラを動かした後）: 音の大きさと、dom のときは動画を重ねる位置。ブラウザのときは webTick
   COL.updateTV = function (p, camera) {
-    animHolo();
     lastCam = camera;
+    animHolo(camera);
     const isWeb = src === 'web';
     if (!isWeb && (!video || failed)) return;
-    const e = COL.eyePos(p);
+    const e = camera ? [camera.position.x, camera.position.y, camera.position.z] : COL.eyePos(p);
     let best = null, bd = 1e9;
     for (const id in sets) if (sets[id].on) sets[id].screens.forEach(function (s) {
       // 動く物（宇宙船）に付けた画面は、毎フレームその位置を測る
@@ -711,6 +757,7 @@
   const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
   function hitTV(ev) {
     if (!panelScreen || !lastCam || !COL.gameCanvas) return null;
+    panelScreen.mesh.updateMatrixWorld();
     const r = COL.gameCanvas.getBoundingClientRect();
     ndc.set((ev.clientX - r.left) / r.width * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
     ray.setFromCamera(ndc, lastCam);
@@ -863,30 +910,72 @@
     src = s; ls('colTvSrc', s);
     fitAll(); refresh();
   }
-  // 目の位置から一番近いテレビ（つけていなくても。空中の画面は浮き出る先の位置で測る）→ { id, s: 画面 }
-  function nearestTV(e) {
+  // 目の位置から一番近いテレビ（壁のテレビ本体・飛び出す先の両方で測り、すぐ近くでも確実に反応する）→ { id, s: 画面 }
+  const _w2 = new THREE.Vector3(), _fwd = new THREE.Vector3();
+  function nearestTV(p) {
+    const e = lastCam ? [lastCam.position.x, lastCam.position.y, lastCam.position.z] : COL.eyePos(p);
+    let hasCamDir = false;
+    if (lastCam) { lastCam.getWorldDirection(_fwd); hasCamDir = true; }
+    // 宇宙船の個室・船長室にいる場合は、別の部屋の壁越しテレビを誤選択しない
+    let shipRooms = null, shipLoc = null;
+    if (COL.aboard && COL.SHIPK && COL.SHIPK.rooms && COL.SHIPK.toLocal) {
+      shipRooms = COL.SHIPK.rooms;
+      shipLoc = COL.SHIPK.toLocal(e);
+    }
     let best = null, bd = 1e9;
     for (const id in sets) sets[id].screens.forEach(function (s) {
-      let w = s.pos;
-      if (!w || s.holo) {
-        if (s.holo) { _w.set(s.holo.to[0], s.holo.to[1], s.holo.to[2]); if (s.mesh.parent) s.mesh.parent.localToWorld(_w); }
-        else _w.setFromMatrixPosition(s.mesh.matrixWorld);
-        w = [_w.x, _w.y, _w.z];
+      let dist = 1e9, refPos = null;
+      if (s.holo) {
+        if (shipRooms && shipLoc) {
+          // プレイヤーがいる部屋とテレビの部屋が違うときは除外
+          const fx = s.holo.from[0], fz = s.holo.from[2];
+          let tvRoom = null, plRoom = null;
+          for (let i = 0; i < shipRooms.length; i++) {
+            const rm = shipRooms[i];
+            if (fx >= rm.x0 - 0.5 && fx <= rm.x1 + 0.5 && fz >= rm.z0 - 0.5 && fz <= rm.z1 + 0.5) tvRoom = rm;
+            if (shipLoc[0] >= rm.x0 && shipLoc[0] <= rm.x1 && shipLoc[2] >= rm.z0 && shipLoc[2] <= rm.z1) plRoom = rm;
+          }
+          if (tvRoom !== plRoom) return;
+        }
+        // 壁のテレビ本体と、飛び出る先の両方の距離のうち近い方を使う（すぐ近くでも遠めでもOK）
+        _w.set(s.holo.from[0], s.holo.from[1], s.holo.from[2]);
+        _w2.set(s.holo.to[0], s.holo.to[1], s.holo.to[2]);
+        if (s.mesh.parent) { s.mesh.parent.localToWorld(_w); s.mesh.parent.localToWorld(_w2); }
+        const dFrom = Math.hypot(e[0] - _w.x, e[1] - _w.y, e[2] - _w.z);
+        const dTo = Math.hypot(e[0] - _w2.x, e[1] - _w2.y, e[2] - _w2.z);
+        dist = Math.min(dFrom, dTo);
+        refPos = dFrom < dTo ? [_w.x, _w.y, _w.z] : [_w2.x, _w2.y, _w2.z];
+      } else {
+        let w = s.pos;
+        if (!w) { _w.setFromMatrixPosition(s.mesh.matrixWorld); w = [_w.x, _w.y, _w.z]; }
+        dist = V.len(V.sub(e, w));
+        refPos = w;
       }
-      const d = V.len(V.sub(e, w)) / Math.max(1, s.w / 3);
-      if (d < bd) { bd = d; best = { id: id, s: s }; }
+      const normD = dist / Math.max(1, s.w / 3);
+      if (normD >= 7.5 && dist >= 8.5) return;
+      // 画面の方を向いているテレビをわずかに優先
+      let score = normD;
+      if (hasCamDir && refPos && dist > 0.1) {
+        const toX = (refPos[0] - e[0]) / dist, toY = (refPos[1] - e[1]) / dist, toZ = (refPos[2] - e[2]) / dist;
+        const lookDot = toX * _fwd.x + toY * _fwd.y + toZ * _fwd.z;
+        score -= Math.max(0, lookDot) * 0.6;
+      }
+      if (score < bd) { bd = score; best = { id: id, s: s }; }
     });
-    return bd < 6 ? best : null;
+    return best;
   }
   // 操作の欄を開く（Y）。近くにテレビが無ければ false
   COL.tvOpenPanel = function (p) {
-    const n = nearestTV(COL.eyePos(p));
+    const n = nearestTV(p);
     if (!n) { COL.toast('テレビの近くで Y を押すと、テレビでインターネットを見られます', 3); return false; }
     makePanel(); hookCanvas();
     panelScreen = n.s;
     sets[n.id].on = true;
+    // 飛び出るテレビを Y で開いたときは、すぐ操作できるよう出始めを少し進めてその場で位置調整する
+    if (n.s.holo && n.s.holo.k < 0.45) n.s.holo.k = 0.45;
     setSrc('web'); refresh();
     panel = true;
+    animHolo(lastCam);
     ui.panel.style.display = 'block';
     if (document.pointerLockElement) document.exitPointerLock();
     updAddr(); renderTabs();

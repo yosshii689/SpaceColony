@@ -225,8 +225,8 @@
     // 照明のスイッチ（エレベーターの横）
     B(2.75, 2.95, 1.15, 1.35, -cz - 0.03, -cz, [0.95, 0.94, 0.90]);
     spots.push({ kind: 'lamp', p: [2.85, 1.25, -cz - 0.3], r: 1.4 });
-    // 西: 大きなテレビ（家具は下の「家具」で置く）
-    spots.push({ kind: 'tv', id: 'hotel', p: [-6.5, 1.2, 0], r: 3.6 });
+    // 西: 大きなテレビ（家具は下の「家具」で置く。テレビの目の前〜ソファ一帯で操作可能）
+    spots.push({ kind: 'tv', id: 'hotel', p: [-6.5, 1.2, 0], wall: [-cx - 0.03, 0], r: 3.6 });
     // 北: 洗面台（家具で置く）
     // 東: 酒の棚とバーカウンター、背の高い椅子
     B(cx, cx + 0.04, 0.9, 2.6, -2.2, 2.2, [0.30, 0.20, 0.14], 5);
@@ -319,7 +319,7 @@
     F('wardrobe', H - 0.42, 0, 7.4, -H2);
     F('tvConsole', 8.5, 0, H - 0.5, P);
     const tvB = F('tv', 8.5, 1.03, H - 0.56, P, { s: 1.2 }, false).anchor('screen');
-    spots.push({ kind: 'tv', id: 'hotel2', p: [8.5, 1.2, bz + 1.2], r: 2.2 });
+    spots.push({ kind: 'tv', id: 'hotel2', p: [8.5, 1.2, bz + 1.2], wall: [8.5, H - 0.56], r: 2.6 });
     F('armchair', 6.0, 0, H - 1.5, P - 0.5); F('standLamp', 5.6, 0, H - 0.6, 0);
     F('artFrame', 7.9, 1.75, pz - 0.13, P, { s: 1.7 }, false);
     // 鉢植え（窓ぎわ・角）
@@ -449,6 +449,8 @@
     }, 700);
   }
 
+  COL.inHotel = function (pos) { return !!(ok && pos && inside(pos)); };
+
   // 毎フレーム。use: E キー, alt: Q キー。戻り値 { text: 案内の文, used: E を使ったか }
   COL.updateHotel = function (dt, p, use, alt) {
     const none = { text: '', used: false };
@@ -478,7 +480,14 @@
     const e = toLocal(COL.eyePos(p));
     let best = null, bd = 1e9;
     for (let k = 0; k < spots.length; k++) {
-      const s = spots[k], d = Math.hypot(e[0] - s.p[0], e[2] - s.p[2]);
+      const s = spots[k];
+      let d;
+      if (s.wall) {
+        const ax = s.wall[0], az = s.wall[1], bx = s.p[0], bz = s.p[2];
+        const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
+        const u = l2 > 1e-6 ? Math.max(0, Math.min(1, ((e[0] - ax) * dx + (e[2] - az) * dz) / l2)) : 0;
+        d = Math.hypot(e[0] - (ax + dx * u), e[2] - (az + dz * u));
+      } else d = Math.hypot(e[0] - s.p[0], e[2] - s.p[2]);
       if (d < s.r && d < bd) { bd = d; best = s; }
     }
     if (!best) return none;

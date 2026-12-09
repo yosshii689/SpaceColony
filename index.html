@@ -153,7 +153,7 @@
 <div id="markRare" class="mark"></div>
 <div id="fade"></div>
 <canvas id="map"></canvas>
-<div id="help"><span class="dev-only">［開発者モード］ WASD 移動 ／ W二回押し 高速 ／ Space ジャンプ・上昇 ／ Space二回押し 飛行⇔徒歩 ／ Shift 下降・潜る ／ T 時刻早送り ／ V 画質 ／ R 解像度 ／ C 車を呼ぶ ／ E 乗る・降りる・使う ／ Q 時間を飛ばす ／ H ホーム・ホテル・宇宙船へ ／ M 地図 ／ P 文字を消す ／ K 画像を保存 ／ N 消音 ／ Y テレビでネット ／ 1〜7 見どころへ移動 ／ 8 最寄り駅 9 次の駅 0 前の駅 ／ Esc 一時停止・上書き保存</span><span class="nrm-only">WASD 移動 ／ W二回押し 走る ／ Space ジャンプ ／ Shift 潜る ／ T 時刻早送り ／ V 画質 ／ R 解像度 ／ C 車を呼ぶ ／ E 乗る・降りる・使う ／ Q 時間を飛ばす（モノレール・ベッド） ／ H ホーム・ホテル・宇宙船へ（買った後・泊まった後） ／ M 地図 ／ P 文字を消す ／ K 画像を保存 ／ N 消音 ／ Y テレビでネット ／ Esc 一時停止・上書き保存</span></div>
+<div id="help"><span class="dev-only">［開発者モード］ WASD 移動 ／ W二回押し 高速 ／ Space ジャンプ・上昇 ／ Space二回押し 飛行⇔徒歩 ／ Shift 下降・潜る ／ T 時刻早送り ／ V 画質 ／ R 解像度 ／ C 車を呼ぶ ／ O・F5 視点切替（一人称⇔三人称） ／ E 乗る・降りる・使う ／ Q 時間を飛ばす ／ H ホーム・ホテル・宇宙船へ ／ M 地図 ／ B 花火 ／ J ラウンジBGM ／ P 文字を消す ／ K 画像を保存 ／ N 消音 ／ Y テレビでネット ／ 1〜7 見どころへ移動 ／ 8 最寄り駅 9 次の駅 0 前の駅 ／ Esc 一時停止・上書き保存</span><span class="nrm-only">WASD 移動 ／ W二回押し 走る ／ Space ジャンプ ／ Shift 潜る ／ T 時刻早送り ／ V 画質 ／ R 解像度 ／ C 車を呼ぶ ／ O・F5 視点切替（一人称⇔三人称） ／ E 乗る・降りる・使う ／ Q 時間を飛ばす（モノレール・ベッド） ／ H ホーム・ホテル・宇宙船へ（買った後・泊まった後） ／ M 地図 ／ B 花火 ／ J ラウンジBGM ／ P 文字を消す ／ K 画像を保存 ／ N 消音 ／ Y テレビでネット ／ Esc 一時停止・上書き保存</span></div>
 <div id="title"><div class="box">
   <div id="tmain">
     <h1>スペースコロニー散策</h1>
@@ -221,6 +221,9 @@
     <tr><td>V</td><td>画質の切り替え（最軽量・低・中・高・最高）。遠くの描画・影・人や車の数が変わる</td></tr>
     <tr><td>R</td><td>解像度の切り替え（自動・100%・75%・50%）。自動は fps が足りないとき画素数を減らす</td></tr>
     <tr><td>C</td><td>車を目の前に呼ぶ（W 加速 ／ S 減速・後退 ／ A D ハンドル ／ Space ブレーキ、最高 180 km/h）</td></tr>
+    <tr><td>O ／ F5</td><td>一人称視点 ⇔ 三人称視点の切り替え（車運転中・徒歩・水泳・飛行中）</td></tr>
+    <tr><td>B</td><td>夜空へ打ち上げ花火を発射（夜の海上では自動でも開催）</td></tr>
+    <tr><td>J</td><td>ラウンジBGM（豪邸・ホテル・アクアリス号で流れるチル／ジャズ風BGM）の ON / OFF</td></tr>
     <tr><td>E</td><td>車・モノレール・エレベーター・採掘船に乗る、降りる ／ 明かりのスイッチ・ベッドを使う ／ 売地を買う</td></tr>
     <tr><td>Q</td><td>時間を飛ばす: モノレールでは次の駅まで（M の地図で駅を選ぶとその駅まで）／ ベッドでは夜のはじまり 18:00 まで（E なら朝 7:00 まで）</td></tr>
     <tr class="nrm-only"><td>宇宙港へ</td><td>陸地の宇宙港側にあるエレベーター駅（地図の水色の四角）で E。上は無重力なので、漂って採掘船まで行けます</td></tr>
@@ -318,6 +321,7 @@
 <script src="js/human.js"></script>
 <script src="js/life.js"></script>
 <script src="js/whales.js"></script>
+<script src="js/atmosphere.js"></script>
 <script src="js/space.js"></script>
 <script src="js/furniture_data.js"></script>
 <script src="js/furniture.js"></script>
